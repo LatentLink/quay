@@ -28,9 +28,9 @@
 - **ID:** `q1-engine-contract`
 - **Tags:** m1, engine, contract, types
 - **Milestone:** M1
-- **Details:** Implement the Quay-owned engine-neutral Go contract in `engine/`: model descriptor/handle, lifecycle operations, generate/stream/cancel/usage frames, live probes/capability metadata, session/context/KV handles, optional deep-hook interface scaffolding (full typed hook contract in M3), resource/device reports, determinism/version metadata, structured error mapping, and interfaces for mock/real adapters. No vendor SDK imports.
+- **Details:** Implement the Quay-owned engine-neutral Go contract in `engine/`: model descriptor/handle, lifecycle operations, generate/stream/cancel/usage frames, live probes/capability metadata, session/context/KV handles, optional deep-hook interface scaffolding (full typed hook contract in M3), resource/device reports, determinism/version metadata, structured error mapping, and interfaces for mock/real adapters. Contract names prompt/prefix-cache scope and deep-hook units/dtype; declared-vs-effective capability distinction; minimal-env subprocess boundary is an adapter obligation, not a mandated transport. No vendor SDK imports.
 - **Files:** `engine/` (types/interfaces/tests), `docs/requirements/engine-requirements.md` if clarifications needed
-- **Acceptance:** Contract covers `IF-09`, `IF-03`, `ENG-01`/`02`/`03`/`06`/`07`/`09`/`10`/`11`/`12`/`13`/`14`; compile-time interface checks; unit tests for validation/error mapping; no Linkport/vendor type leakage; deep-hook scaffolding aligns with M3 `IF-10` work without claiming full typed hook metadata yet.
+- **Acceptance:** Contract covers `IF-09`, `IF-03`, `ENG-01`/`02`/`03`/`06`/`07`/`09`/`10`/`11`/`12`/`13`/`14`; compile-time interface checks; unit tests for validation/error mapping; no Linkport/vendor type leakage; deep-hook scaffolding aligns with M3 `IF-10` work and names units/dtype/scale; prompt/prefix-cache scope declaration + per-session scoping/disable hooks exist; declared-vs-effective capability fields exist; subprocess minimal-env obligation documented; no full typed hook claim yet.
 - **Verification:** `go test -race ./...`; `task check`.
 - **Blocked by:** M0 gate (ADR recommended for final layout); `q1-engine-adr`
 - **Blocked:** —
@@ -40,9 +40,9 @@
 - **ID:** `q1-runtime-core`
 - **Tags:** m1, runtime, lifecycle, probes
 - **Milestone:** M1
-- **Details:** Implement runtime host skeleton: model/engine registry/lifecycle/warm-up/readiness/health/watchdog/shutdown/restart plumbing, live capability probes with evidence, profile handling (open/deep, closed/shallow, mock/simulated, non-neural/analytic), generation/error/determinism metadata, fixed-model/no-hidden-learning and no-egress boundaries.
+- **Details:** Implement runtime host skeleton: model/engine registry/lifecycle/warm-up/readiness/health/watchdog/shutdown/restart plumbing, live capability probes with evidence, declared-vs-effective/inferred capability distinction, profile handling (open/deep, closed/shallow, mock/simulated, non-neural/analytic), generation/error/determinism metadata, effective-config records (including truncation/discard policy and parallel-slot context multiplication), fixed-model/no-hidden-learning and no-egress boundaries.
 - **Files:** `runtime/` core packages/tests
-- **Acceptance:** Covers `RT-02`–`RT-05`, `RT-07`, `ENG-06`/`ENG-07`/`ENG-09`/`ENG-10`/`ENG-11`/`ENG-12`/`ENG-14`, `IF-01`, `IF-04`, `IF-13`; probes reflect live state/evidence; closed/shallow never claims deep access; tests are offline.
+- **Acceptance:** Covers `RT-02`–`RT-05`, `RT-07`, `ENG-06`/`ENG-07`/`ENG-09`/`ENG-10`/`ENG-11`/`ENG-12`/`ENG-14`, `IF-01`, `IF-04`, `IF-13`; probes reflect live state/evidence and distinguish declared vs effective; inferred/heuristic capability marked with evidence; closed/shallow never claims deep access; effective config/truncation/slot multiplication recorded; tests are offline.
 - **Verification:** `go test -race ./...`; negative probe/error/determinism tests; `task check`.
 - **Blocked by:** M0 gate; `q1-engine-adr`; `q1-engine-contract` (interface alignment)
 - **Blocked:** —
@@ -102,9 +102,9 @@
 - **ID:** `q3-session-context`
 - **Tags:** m3, runtime, sessions, memory, context
 - **Milestone:** M3
-- **Details:** Implement session/turn IDs and isolation, context assembly/budgeting/truncation/compaction, KV/context handles, local memory/context/observation/evidence/shared-plan artifact substrate with provenance/confidence/freshness/visibility/versioning/invalidation/rollback, snapshot/rollback/quarantine/wipe, safe persistence/reconstruct, and Linkport `MemoryStore` wiring; no global truth.
+- **Details:** Implement session/turn IDs and isolation, context assembly/budgeting/truncation/compaction, KV/context handles, prompt/prefix-cache and on-disk KV checkpoint scoping/retention/wipe/quarantine, local memory/context/observation/evidence/shared-plan artifact substrate with provenance/confidence/freshness/visibility/versioning/invalidation/rollback, snapshot/rollback/quarantine/wipe, safe persistence/reconstruct, and Linkport `MemoryStore` wiring; no global truth.
 - **Files:** `runtime/` session/context/KV/memory/artifact packages, `linkportadapter/` memory wiring, tests
-- **Acceptance:** `RT-08`–`RT-13`, `RT-41`, `ENG-04`, `IF-05`; per-agent isolation/no shared KV/credentials; no authoritative global team view; negative isolation/no-global-truth tests; binding enforces/declares `read`/`write`/`invalidate` in whatever manifest the composition root supplies (other declared ops documented as inert/pending extension).
+- **Acceptance:** `RT-08`–`RT-13`, `RT-41`, `ENG-04`, `IF-05`; per-agent isolation/no shared KV/prompt-cache/credentials; on-disk KV checkpoint retention/wipe/quarantine tested; no authoritative global team view; negative isolation/no-global-truth and prompt-cache/KV-prefix bleed tests; binding enforces/declares `read`/`write`/`invalidate` in whatever manifest the composition root supplies (other declared ops documented as inert/pending extension).
 - **Verification:** `go test -race ./...`; persistence/snapshot/rollback/isolation tests; `task check`.
 - **Blocked by:** M1 gate
 - **Blocked:** —
@@ -126,9 +126,9 @@
 - **ID:** `q3-open-deep-hooks`
 - **Tags:** m3, engine, hooks, open-deep, representation
 - **Milestone:** M3
-- **Details:** Implement typed optional deep-hook contract support (logits/activations/KV inspect/restore/steering/embeddings/multimodal) with shape/position/vocab/dtype metadata and session/turn handles; add optional proxy/representation/other-agent local-modeling artifacts with provenance/confidence/validation metadata; enforce closed/shallow deep refusal and no cross-model transfer assumptions.
+- **Details:** Implement typed optional deep-hook contract support (logits/activations/KV inspect/restore/steering/embeddings/multimodal) with shape/position/vocab/dtype/units metadata (including log-probability vs probability scale) and session/turn handles; add optional proxy/representation/other-agent local-modeling artifacts with provenance/confidence/validation metadata; enforce closed/shallow deep refusal and no cross-model transfer assumptions.
 - **Files:** `engine/` hook types, `runtime/` representation/proxy support, tests
-- **Acceptance:** `RT-20`, `RT-25`, `RT-46`, `ENG-04`/`ENG-05`, `IF-10`; structured `DEEP_HOOK_UNAVAILABLE`/negative tests; session handle isolation; no false deep claims; no cross-model transfer guarantee.
+- **Acceptance:** `RT-20`, `RT-25`, `RT-46`, `ENG-04`/`ENG-05`, `IF-10`; structured `DEEP_HOOK_UNAVAILABLE`/negative tests; units/dtype and logprob-vs-probability ambiguity negative test; session handle isolation; no false deep claims; no cross-model transfer guarantee.
 - **Verification:** `go test -race ./...`; hook metadata/session/closed-refusal tests; `task check`.
 - **Blocked by:** M1 gate; `q1-engine-contract`; `q3-session-context`
 - **Blocked:** —
@@ -164,9 +164,9 @@
 - **ID:** `q4-containment-trust`
 - **Tags:** m4, runtime, resilience, containment, trust, security
 - **Milestone:** M4
-- **Details:** Implement stop/cancel/session quarantine, containment/fallback events, incident/recovery timelines, per-session/engine/KV/memory/secret isolation evidence, “quarantine = no egress” handoff to composition/PASO, secret redaction/credential boundary/egress controls, trust/quarantine/identity evidence to `TrustProvider`; account for Linkport’s partial `TrustEvidence.quarantined` enforcement (effectful commands with `identity_required` only, `TRUST_UNVERIFIED`) without treating it as full containment; document rogue mapping gap; route exclusion/policy external.
+- **Details:** Implement stop/cancel/session quarantine, containment/fallback events, incident/recovery timelines, per-session/engine/KV/memory/secret isolation evidence, “quarantine = no egress” handoff to composition/PASO, secret redaction/credential boundary/egress controls, minimal subprocess environment, no unattributed engine-log leakage, trust/quarantine/identity evidence to `TrustProvider`; account for Linkport’s partial `TrustEvidence.quarantined` enforcement (effectful commands with `identity_required` only, `TRUST_UNVERIFIED`) without treating it as full containment; document rogue mapping gap; route exclusion/policy external.
 - **Files:** `runtime/` containment/security/trust packages, `linkportadapter/` trust wiring, tests
-- **Acceptance:** `RT-26`–`RT-28`, `RT-42`, `RT-47`, `IF-07`, `IF-12`; negative tests for egress containment, in-flight cancel, secret redaction, isolation, trust refusal behavior; no trust/revocation policy in Quay; no silent fallback.
+- **Acceptance:** `RT-26`–`RT-28`, `RT-42`, `RT-47`, `IF-07`, `IF-12`; negative tests for egress containment, in-flight cancel, secret redaction, isolation, minimal-env subprocess, engine-log attribution/leakage, cross-session recovery blast-radius reporting, trust refusal behavior; no trust/revocation policy in Quay; no silent fallback.
 - **Verification:** fault/containment/secret/trust tests; `go test -race ./...`; `task check`.
 - **Blocked by:** M2 gate; M3 gate; `q4-telemetry-observability` (events)
 - **Blocked:** —
@@ -176,9 +176,9 @@
 - **ID:** `q5-scheduling-resources`
 - **Tags:** m5, runtime, scheduling, resources, recovery
 - **Milestone:** M5
-- **Details:** Implement admission control, per-agent quotas/fairness, priority hints, deadlines, cancellation, streaming/backpressure, batching; resource budgets/reports (CPU/GPU/VRAM/memory/storage/bandwidth/energy/thermal/battery with unit/priority); host-local multi-session sh/weight safety/isolation; crash/OOM/restart recovery; model/engine selection/fallback/degraded signaling; engine resource limits/device assignment mapping.
+- **Details:** Implement admission control, per-agent quotas/fairness, priority hints, deadlines, cancellation, streaming/backpressure, batching; resource budgets/reports (CPU/GPU/VRAM/memory/storage/bandwidth/energy/thermal/battery with unit/priority); parallel-slot/context-multiplication accounting; host-local multi-session weight safety/isolation (weights-only sharing; prompt/KV/disk/grammar caches scoped); crash/OOM/restart recovery with configurable cross-session blast-radius policy/per-agent accounting; model/engine selection/fallback/degraded signaling; engine resource limits/device assignment mapping.
 - **Files:** `runtime/` scheduler/resources/recovery packages, `engine/` resource types, tests
-- **Acceptance:** `RT-14`–`RT-17`, `ENG-08`; no global scheduler/central planner; no hard-coded numeric thresholds; resource reports reject negative usage and document Linkport enforcement consequences; backpressure/limit/OOM/device-failure negative tests; weight sharing does not share session state.
+- **Acceptance:** `RT-14`–`RT-17`, `ENG-08`; no global scheduler/central planner; no hard-coded numeric thresholds (configurable policy and effective-policy reporting); parallel-slot/context accounting; recovery blast-radius policy/accounting/reporting; resource reports reject negative usage and document Linkport enforcement consequences; backpressure/limit/OOM/device-failure negative tests; weight sharing does not share session/prompt-cache/grammar-cache state.
 - **Verification:** `go test -race ./...`; resource/scheduling/recovery/fallback tests; `task check`.
 - **Blocked by:** M2 gate; M3 gate
 - **Blocked:** —
@@ -188,9 +188,9 @@
 - **ID:** `q5-diagnostics-repro`
 - **Tags:** m5, runtime, scale, diagnostics, reproducibility
 - **Milestone:** M5
-- **Details:** Implement runtime resource/queue/session/throughput/latency diagnostics and deterministic local load/benchmark harness hooks; maintain/export runtime/engine configuration and assumption manifest/reproducibility bundle (model/runtime/engine/hardware/precision/quantization/tokenizer/template/sampling/seed/context/KV/capability/version/deprecation/license/provenance/non-determinism); support export/import/reconstruct/audit/replay; closed model version/deprecation pinning.
+- **Details:** Implement runtime resource/queue/session/throughput/latency diagnostics and deterministic local load/benchmark harness hooks; maintain/export runtime/engine configuration and assumption manifest/reproducibility bundle (model/runtime/engine/hardware/precision/quantization/tokenizer/template/sampling/seed/context/KV/capability/version/deprecation/license/provenance/non-determinism, parallel-slot/context multiplication, speculative decoding/draft config, prompt-cache state/effective config); support export/import/reconstruct/audit/replay; closed model version/deprecation pinning.
 - **Files:** `runtime/` diagnostics/repro packages, load harness, tests
-- **Acceptance:** `RT-18`, `RT-44`, `RT-45`; deterministic harness/worker behavior; no global scheduler; notional scale targets not hard-coded; repro bundle round-trip/replay tests; aligns with M1 versioning/interface contract.
+- **Acceptance:** `RT-18`, `RT-44`, `RT-45`; deterministic harness/worker behavior; no global scheduler; notional scale targets not hard-coded; repro bundle includes parallel slots, draft/speculative config, prompt-cache/effective config; round-trip/replay tests; aligns with M1 versioning/interface contract.
 - **Verification:** diagnostics/load/repro bundle tests; `go test -race ./...`; `task check`.
 - **Blocked by:** M2 gate; M3 gate
 - **Blocked:** —
@@ -200,9 +200,9 @@
 - **ID:** `q5-llamacpp-adapter`
 - **Tags:** m5, engine, adapter, llamacpp
 - **Milestone:** M5
-- **Details:** Implement the reference llama.cpp engine adapter behind the Quay engine contract: lifecycle/load/validate/unload/health, tokenization/templates, generation/streaming/cancel/usage, live probes, resource/device reports, optional deep-hook boundary, deterministic metadata, structured errors; use upstream interface or thin isolated FFI/subprocess bridge unless ADR justifies a minimal patch; no fork of both runtime and engine.
+- **Details:** Implement the reference llama.cpp engine adapter behind the Quay engine contract: lifecycle/load/validate/unload/health, tokenization/templates, generation/streaming/cancel/usage, live probes, resource/device reports, optional deep-hook boundary, deterministic metadata, structured errors; use upstream interface or thin isolated FFI/subprocess bridge unless ADR justifies a minimal patch; no fork of both runtime and engine. Record verified Ollama-derived adapter constraints in ADR/docs: no `-ngl`/`-t` by default; template via engine chat path vs Go render; grammar via request-body fields + Go fallback; `--offline`/`Proxy: nil`/`--no-webui`; minimal environment; randomized media markers where applicable; prompt/prefix/KV cache scoping; no silent context/option clamps.
 - **Files:** `adapters/engine/llamacpp/`, adapter tests, docs/build notes
-- **Acceptance:** Implements the M1/M5 engine contract requirements (`ENG-01`/`02`/`03`/`06`/`07`/`08`/`09`/`10`/`11`/`12`/`13`/`14` as applicable); no vendor types leak into `engine/`/Linkport; capability honesty and closed/shallow boundary; offline/mockable tests plus opt-in adapter tests; no operational-certification claim.
+- **Acceptance:** Implements the M1/M5 engine contract requirements (`ENG-01`/`02`/`03`/`06`/`07`/`08`/`09`/`10`/`11`/`12`/`13`/`14` as applicable); no vendor types leak into `engine/`/Linkport; capability honesty and closed/shallow boundary; prompt-cache scoping/per-session KV isolation/minimal-env/no unattributed log leakage; offline/mockable tests plus opt-in adapter tests; no operational-certification claim.
 - **Verification:** adapter unit/integration tests (skippable without engine artifact); `go test -race ./...`; `task check`.
 - **Blocked by:** M1 gate; M2 gate; M3 gate; `q1-engine-contract`; `q5-scheduling-resources`
 - **Blocked:** —
@@ -236,9 +236,9 @@
 - **ID:** `q6-engine-conformance`
 - **Tags:** m6, conformance, engine, runtime, tests
 - **Milestone:** M6
-- **Details:** Implement vendor-independent engine/runtime conformance suite offline with mock engine/reference adapters/fault injection covering lifecycle, live probe honesty, streaming/cancel/usage, session/context propagation/isolation, deep-hook metadata/session handles, resource/error mapping, determinism metadata, containment/stop/quarantine, visibility/redaction, closed/shallow deep refusal; separate from Linkport contract conformance; no certification claim.
+- **Details:** Implement vendor-independent engine/runtime conformance suite offline with mock engine/reference adapters/fault injection covering lifecycle, live probe honesty, streaming/cancel/usage, session/context propagation/isolation, prompt-cache/KV/grammar-cache scoping, deep-hook metadata/units/session handles, resource/error mapping, determinism metadata, containment/stop/quarantine, visibility/redaction, closed/shallow deep refusal; add negative/fault cases for prompt-cache bleed, cross-session OOM eviction, logprob unit ambiguity, unattributed engine-log leakage, declared-vs-effective capability drift; separate from Linkport contract conformance; no certification claim.
 - **Files:** `conformance/`, `testkit/`, fixtures/tests
-- **Acceptance:** `ENG-15`, `IF-14`; suite passes against mock/reference adapters; negative/fault tests; runs offline; no operational-certification/DICE-validation overclaim.
+- **Acceptance:** `ENG-15`, `IF-14`; suite passes against mock/reference adapters; negative/fault tests include all listed cases; runs offline; no operational-certification/DICE-validation overclaim.
 - **Verification:** conformance suite run; `go test -race ./...`; `task check`.
 - **Blocked by:** M2–M5 gates
 - **Blocked:** —
@@ -272,9 +272,9 @@
 - **ID:** `q6-docs-traceability-closure`
 - **Tags:** m6, docs, traceability, evidence
 - **Milestone:** M6
-- **Details:** Update requirements traceability, DICE coverage matrix, linkport mapping, interface docs, AGENTS/README/ROADMAP/TASKS/evidence; ensure links/vault structure and boundary docs remain consistent; record final milestone gates and no-certification disclaimer.
+- **Details:** Update requirements traceability, DICE coverage matrix, linkport mapping, Ollama exploration references, interface docs, AGENTS/README/ROADMAP/TASKS/evidence; ensure links/vault structure and boundary docs remain consistent; record final milestone gates and no-certification disclaimer.
 - **Files:** `docs/`, `ROADMAP.md`, `TASKS.md`, `AGENTS.md`, `README.md`
-- **Acceptance:** Docs/requirements/evidence consistent; `task docs:links` and `task check` pass; roadmap/tasks status updated; cross-repo links reviewed.
+- **Acceptance:** Docs/requirements/evidence consistent; Ollama exploration cited from ROADMAP/TASKS/traceability set; `task docs:links` and `task check` pass; roadmap/tasks status updated; cross-repo links reviewed.
 - **Verification:** `task check`; `task docs:links`; `task vuln`.
 - **Blocked by:** M2–M5 gates; other M6 tasks (or final closure task)
 - **Blocked:** —
