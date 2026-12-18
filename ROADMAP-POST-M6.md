@@ -311,7 +311,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Milestone:** H4
 - **Details:** Expand [external-deployment-gaps.md](docs/planning/external-deployment-gaps.md) in depth: for each intentionally external/deployment gap, record DICE stack layer (`00`–`09`), required DICE properties and requirement IDs, current Quay/Linkport/PASO code touchpoints, missing owner/contract, enablement trigger/dependency, and whether any audit finding is actually a boundary bug vs external responsibility.
 - **Files:** `docs/planning/external-deployment-gaps.md`, linkport-mapping, open-questions, architecture/coverage docs
-- **Acceptance:** Every external/deployment gap plus unmapped non-ID audit observations (human interface, cost/economics, conflict stickiness, deep-hook northbound reachability, audit coverage blind spots) has stack layer, requirements/properties, touchpoint, owner, trigger, audit-ID linkage, and explicit “boundary bug vs external responsibility” classification; no overclaim; Links checked.
+- **Acceptance:** DICE-stack external responsibilities, deployment/operator gaps, and generic productization/extras are separated; every tracked external/deployment gap plus unmapped non-ID audit observations (human mission/oversight interface, conflict stickiness, deep-hook reachability, audit coverage blind spots) has stack layer, requirements/properties, touchpoint, owner, trigger, audit-ID linkage, and explicit “boundary bug vs external responsibility” classification; no overclaim; Links checked.
 - **Verification:** `task docs:links`; frontier validation.
 - **Blocked by:** `h0-audit-capture`, `h0-linkport-impact`
 - **Blocked:** discussion/decisions in H4

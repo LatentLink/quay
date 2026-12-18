@@ -135,7 +135,7 @@ Add one row per completed task/milestone: date, requirement IDs verified, comman
 ## 2026-12-18 — Post-M6 H2 review fixes, H4 external gaps/Linkport/cmd, verification
 
 - H2 reviewer findings addressed: quarantine release preserves pre-existing external taint (`QuarantineTainted` tracking); binding `ApplyContainment` honors/validates `ContainmentRequest.Scope` and rejects cross-agent scopes; `AgentSession` invalidate/resolve/clear/compact restrict to agent-visible targets, preserve evaluator context/artifacts, and pin `GenerateWithContext` to its session/scope; session release/recover/egress/containment-state honor scope latch; `ContainScope` no longer downgrades stopped/fallback/quarantined sessions; `ReleaseScope` emits failure telemetry, re-releases sessions opened under latch, and `WipeScope` requires reason/provenance; fallback/abort controls append control audit events and `control.State` no longer returns applied for fallback/abort; no-effect `context`/`memory` control hooks removed from `SupportedHooks`/manifests; `GenerateWithContext` accounts caller context/input in token budget, excludes conflicted/partial/empty ContextRef artifacts with degradation, emits unresolved ref lists, passes assembly degradation through generation telemetry validation; `ResolveArtifactConflict` requires reason/provenance; binding `Interact` defaults empty session to endpoint memory session; conformance agent-view/control negative test added.
-- H4 `h4-external-gap-registry`: expanded external/deployment gaps with audit-ID linkage, boundary classification, H4 status updates, human interface/cost/economics/deep-hook/coverage blind-spot rows.
+- H4 `h4-external-gap-registry`: expanded external/deployment gaps with audit-ID linkage, boundary classification, H4 status updates, and human mission/oversight-interface/deep-hook/coverage blind-spot rows.
 - H4 `h4-linkport-extensions`: implemented accepted IF-17/IF-18 locally in Linkport repo commit `13ae054`/`787228a`/`3e103d7` (optional `ports.ContainmentProvider`, `ports.FailureContainmentReleasePort`, endpoint propagation/release, `Interact` non-effectful by design + backend propagation, tests/docs; `task check` passed in Linkport). Added optional Quay binding hooks (`ContainContainment`/`ReleaseContainment`) with tests. Quay pin bump + composition `Options.Containment` wiring remain pending Linkport publication under local-only no-push constraint (recorded external operator action).
 - H4 `h4-cmd-quay`: implemented optional thin `cmd/quay` host-local composition-root CLI (`-engine mock|llamacpp-http`, profile/ids/base-url/context-window/prompt flags, explicit composition only, no network listener/daemon/business logic/third-party deps, signal context + exit codes, JSON summary, mock/invalid-config tests); updated deployment docs/registry.
 - Verification: Linkport `GOTOOLCHAIN=go1.27.5 task check` passed (all tests/race/lint/schema/docs links); Quay `go test ./...` and targeted new tests passed; final Quay `task check`/`task cover`/`task vuln` and H5 frontier/reviewer pass recorded below.
@@ -187,6 +187,18 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Composition wires `endpoint.Options.Containment = adapter` so Linkport `Endpoint.Contain`/`ReleaseContainment` propagate to runtime scope containment/release; added `TestCompositionEndpointContainmentPropagatesToRuntimeScope`.
 - Updated current status/roadmap/ADR/requirements/traceability/linkport-impact docs to remove pending-publication wording.
 - Verification: Quay `GOTOOLCHAIN=go1.27.5 task check` passed; `task cover` 80.0% (threshold 75.0%); `task vuln` clean; `task docs:links` passed; `task demo:quay` and `task run:quay -- -engine mock -prompt hello` passed. Linkport `task check` passed (78 docs + 7 tests), `task cover` 80.7%, `task vuln` clean.
+
+
+## 2026-12-18 — External gap registry cleanup (lean DICE boundaries + generic extras)
+
+- Rewrote [external-deployment-gaps.md](external-deployment-gaps.md) into three clear categories:
+  - DICE-stack external responsibilities (TA1/TA2/TA3, PASO, authority/policy, ground-truth separation, trust/revocation, telemetry/repro export, rogue signal, human mission/oversight interface).
+  - Deployment/operator responsibilities (conditional host-local service security, per-agent credentials, live llama.cpp compatibility, keep-alive/thermal/VRAM policy, data-at-rest encryption/retention, release/CI maintenance).
+  - Generic productization/extras (external wire schemas, typed deep-hook Linkport port, dedicated evaluator channel mechanism, direct P2P service-port streaming, remote attestation, purpose-rights records, local model artifact registry, approval/notification UI, broader cmd/quay service hardening).
+- Removed non-DICE provider-economics items from active gap/traceability/roadmap docs; DICE compute budgeting is capacity/profiling/resource accounting, not external provider tooling. Historical verbatim audit report retained unchanged.
+- Reframed human interface as external DICE mission/oversight responsibility; notification/approval/break-glass UI is an optional productization extra.
+- Audit traceability §7 non-DICE row removed; human-interface closure disposition updated; H4 acceptance/open-question/evidence wording aligned.
+- Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (42 Markdown files + 7 checker tests).
 
 ## Related notes
 
