@@ -7,6 +7,7 @@ Local, DICE-aligned inference runtime and engine wrapper for Linkport adaptors â
 - Conformance: offline engine/runtime suite in [`conformance/`](conformance/doc.go) (`task check`; local validation evidence only, no operational certification claim)
 - Roadmap: [`ROADMAP.md`](ROADMAP.md)
 - Task queue: [`TASKS.md`](TASKS.md)
+- Post-M6 audit remediation: [`ROADMAP-POST-M6.md`](ROADMAP-POST-M6.md) and [`docs/planning/audit-traceability.md`](docs/planning/audit-traceability.md)
 
 Related repositories:
 - [Linkport](https://github.com/LatentLink/linkport) â€” Local Adaptor Contract, ports, endpoint, and conformance harness

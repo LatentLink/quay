@@ -2,9 +2,11 @@
 
 **Canonical sequence, status, dependencies, and exit gates for Quay engineering.**
 
-- **Status:** Complete — M0 specification/docs vault/roadmap baseline, M1 engine-neutral runtime core/engine adapter seam, M2 Linkport southbound binding/composition roots, M3 session/context/memory/KV/measurement/diagnostics/typed deep hooks, M4 control/telemetry/containment/trust boundaries, M5 resource-aware scheduling/recovery/reproducibility/reference adapters, and M6 validation/conformance/scenario hardening are complete.
-- **Current position:** M6 implemented the separate offline conformance hexagon (`conformance/` + `conformance/harnessports/`) with subject-agnostic `RunEngineSuite`/`RunHostSuite`, testkit harness host fake, reference-adapter and fault-injection tests, end-to-end scenario 1–3 validation with Linkport/runtime/mock-engine/in-memory PASO store-forward and deterministic external stubs, scale/load/observability and security/visibility/version negatives, nine DICE observable mappings, and docs/traceability/evidence closure. `task check`/`task cover`/`task vuln` pass. M0–M6 are complete; remaining items are documented external/deployment/BAA gaps in [Engine and Runtime Interfaces](docs/architecture/engine-and-runtime-interfaces.md) and [Open Questions](docs/planning/open-questions.md), not missing Quay milestones.
+- **Status:** M0–M6 baseline complete; **post-M6 audit remediation active (H0)** per [ROADMAP-POST-M6.md](ROADMAP-POST-M6.md) after the 2026-12-18 full systems/DICE audit.
+- **Current position:** M0–M6 are complete. A full-tree frontier systems/DICE audit at `8d73170` identified post-M6 remediation items; the verbatim audit, [traceability matrix](docs/planning/audit-traceability.md), [Linkport northbound impact](docs/planning/linkport-northbound-impact.md), [external gaps registry](docs/planning/external-deployment-gaps.md), and [ROADMAP-POST-M6.md](ROADMAP-POST-M6.md) (H0–H5) are captured. H0 decisions/ADRs and requirements updates are next; H1–H5 are pending.
 - **Active task queue:** [TASKS.md](TASKS.md)
+- **Post-M6 remediation roadmap:** [ROADMAP-POST-M6.md](ROADMAP-POST-M6.md)
+- **Audit and closure:** [Full audit report](docs/planning/audits/2026-12-18-full-systems-dice-audit.md), [Audit traceability](docs/planning/audit-traceability.md), [Linkport northbound impact](docs/planning/linkport-northbound-impact.md), [External/deployment gaps](docs/planning/external-deployment-gaps.md)
 - **Documentation:** [docs/Home.md](docs/Home.md)
 - **Requirements:** [Runtime](docs/requirements/runtime-requirements.md), [Engine](docs/requirements/engine-requirements.md), [Interface](docs/requirements/interface-requirements.md)
 - **Architecture/interfaces:** [Ports and Adapters Architecture](docs/architecture/ports-and-adapters.md), [ADR-0001](docs/architecture/decisions/ADR-0001-ports-and-adapters.md), [ADR-0002](docs/architecture/decisions/ADR-0002-engine-runtime-boundary.md), [Engine and Runtime Interfaces](docs/architecture/engine-and-runtime-interfaces.md), [Overview and Composition](docs/architecture/overview.md)
@@ -43,6 +45,12 @@
 | DICE scale/benchmark harness scope and target envelopes | M5/M6 — `RT-44` | Open; notional/TA3-revisable |
 | Engine/runtime conformance suite ownership boundary vs Linkport harness | M6 — `ENG-15`, `IF-14` | Decided M6: Quay-owned separate offline conformance hexagon (`conformance/` + `conformance/harnessports/`) implemented; Linkport contract/adaptor conformance stays separate; optional Linkport engine profile remains future work |
 | PASO/Linkport dependency version pinning and cross-repo link maintenance | M1/M2 | Open; pin by tag/pseudo-version; no permanent local replace |
+| Post-M6 control outcome/actuation semantics (`AUD-L3`, `RT-48`) | H0/H2 `h0-decisions-adrs`, `h2-control-semantics` — open question 37 | Open; decide applied vs recorded/acknowledged and boundary |
+| Post-M6 containment scope, reversible release, and Linkport northbound propagation (`AUD-L4`/`L5`, `RT-49`) | H0/H2 `h0-decisions-adrs`, `h2-scope-containment`, `h2-reversible-containment` — open question 38, [Linkport impact](docs/planning/linkport-northbound-impact.md) | Open; decide Quay scope/release semantics and accepted Linkport amendments |
+| Post-M6 cache partition receipt and unknown resource usage (`AUD-L1`/`L2`/`E6`, `ENG-16`/`ENG-17`) | H0/H1 `h0-decisions-adrs`, `h1-cache-partition-receipt`, `h1-unknown-resource-semantics` — open question 39 | Open; decide engine receipt and Linkport resource-unknown Option A/B |
+| Post-M6 context assembly ownership/wiring (`AUD-L6`, `RT-50`) | H0/H2 `h0-decisions-adrs`, `h2-context-wiring` — open question 40 | Open; decide atomic runtime generate path vs caller/controller wiring |
+| Post-M6 trust scope/skew, session lifecycle bounds, shared-host composition (`AUD-L8`/`L10`/`P2`, `RT-51`/`RT-52`) | H0/H3 `h0-decisions-adrs`, `h3-trust-recovery-hardening`, `h3-session-lifecycle-stocks`, `h3-shared-host-composition` — open question 41 | Open; decide scoped trust/skew, lifecycle/quota policy, and composition sharing boundary |
+| Post-M6 `cmd/quay` deployment shape and external gap registry (`IF-16`, H4) | H4 `h4-external-gap-registry`, `h4-cmd-quay` — open question 42 | Open; expand gap registry and decide optional cmd scope/security |
 
 ## Accepted non-blocking follow-ups
 
@@ -50,6 +58,15 @@
 |---|---|---|---|
 | **GitHub settings** | Configure branch protection/required checks for `main` (required CI jobs: `format`, `vet`, `archtest`, `lint`, `test`, `build`, `docs`, `workflows`); enable Dependabot alerts/security updates, secret scanning, and read-only default token permissions; record commit SHA/CI run in evidence after first push | Before M1 implementation / after first push | Operator action recorded in [evidence.md](docs/planning/evidence.md) pending operator actions |
 | **Cross-repo links** | CI link checker validates repo-local links only; GitHub URLs to Linkport/PASO docs are not validated by `task docs:links`. Keep paths in sync when PASO/Linkport docs move; consider a scheduled link check | M1 onward | Tracked in evidence/doc maintenance |
+
+## Post-M6 audit remediation
+
+The post-M6 audit baseline and remediation workstream are separate from the completed M0–M6 milestone table:
+
+- [ROADMAP-POST-M6.md](ROADMAP-POST-M6.md) — H0–H5 phases, task IDs, acceptance/verification, ordering.
+- [Audit traceability matrix](docs/planning/audit-traceability.md) — every audit finding (`AUD-L*`, `R*`, `B*`, `E*`, `P*`, `D*`, `REC*`) mapped to missing code/feature, requirements, remediation task, Linkport impact, verification and closure status.
+- [Linkport northbound impact](docs/planning/linkport-northbound-impact.md) — Quay-local vs candidate Linkport contract/endpoint amendments.
+- [External/deployment gaps](docs/planning/external-deployment-gaps.md) — DICE stack layer, required properties/requirements, touchpoints, owners and triggers for non-Quay responsibilities.
 
 ## Milestones
 

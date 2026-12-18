@@ -9,7 +9,7 @@ Documentation is an Obsidian-style vault under [`docs/`](docs/Home.md), organize
 ## Source of truth and reading order
 
 1. `README.md`
-2. `ROADMAP.md` — canonical milestone sequence, status, requirement assignment, dependencies, exit gates
+2. `ROADMAP.md` — canonical milestone sequence, status, requirement assignment, dependencies, exit gates; post-M6 remediation is in `ROADMAP-POST-M6.md` with closure in `docs/planning/audit-traceability.md`
 3. `docs/Home.md`
 4. Requirements: [runtime](docs/requirements/runtime-requirements.md) (`RT-*`), [engine](docs/requirements/engine-requirements.md) (`ENG-*`), [interface](docs/requirements/interface-requirements.md) (`IF-*`)
 5. `TASKS.md` — active task queue (read policies and pick/claim tasks)
@@ -78,7 +78,7 @@ Keep ports purposeful: add a public interface only where a real multiple-impleme
 - Read `TASKS.md` policies and pick/claim a task before implementing; keep task IDs stable.
 - Use task metadata: `ID`, `Tags`, `Milestone`, `Details`, `Files`, `Acceptance`, `Verification`, `Blocked by`, `Blocked`.
 - Remove completed task blocks from `TASKS.md` after verification; history remains in git.
-- Record verification evidence in `docs/planning/evidence.md`; update `ROADMAP.md` status/current position when milestone state changes.
+- Record verification evidence in `docs/planning/evidence.md`; update `ROADMAP.md`/`ROADMAP-POST-M6.md` status/current position when milestone/task state changes; keep audit findings closed in `docs/planning/audit-traceability.md`.
 - Update requirements and [DICE coverage matrix](docs/program/dice-coverage-matrix.md) when behavior/requirements change.
 - Do not mark a task or milestone complete without passing acceptance/verification.
 - Keep requirement IDs (`RT-*`, `ENG-*`, `IF-*`) stable and assigned to one primary milestone in `ROADMAP.md`.
