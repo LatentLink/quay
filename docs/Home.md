@@ -1,0 +1,38 @@
+---
+title: Quay Documentation
+status: active
+tags: [quay, home, runtime, engine]
+---
+
+# Quay Documentation
+
+Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport adaptors. It implements runtime/engine concerns behind Linkport’s southbound provider ports; Linkport remains the contract and conformance harness, and PASO (Partition-Aware Sparse Operation) owns the external P2P/overlay.
+
+## Documentation areas
+
+| Area | Purpose | Start here |
+|---|---|---|
+| **Architecture** | Boundaries, composition/deployment, consensus/state boundaries, scenario pipeline, open/deep scenario validation | [Architecture Home](architecture/Home.md) |
+| **Requirements** | Canonical runtime (`RT-*`) and engine (`ENG-*`) requirements | [Requirements Home](requirements/Home.md) |
+| **Program** | DICE properties/alignment and source index | [Program Home](program/Home.md) |
+| **Reference** | Linkport southbound mapping/gaps and battlefield/transition constraints | [Reference Home](reference/Home.md) |
+| **Planning** | Architecture options, current status, and open questions/decisions | [Planning Home](planning/Home.md) |
+
+## Recommended paths
+
+- **Runtime implementer:** [Architecture Home](architecture/Home.md) → [Overview and composition](architecture/overview.md) → [Runtime requirements](requirements/runtime-requirements.md) → [Linkport mapping](reference/linkport-mapping.md).
+- **Engine adapter implementer:** [Engine requirements](requirements/engine-requirements.md) → [Runtime requirements](requirements/runtime-requirements.md) → [Linkport mapping](reference/linkport-mapping.md).
+- **Architect / evaluator:** [DICE alignment](program/dice-alignment.md) → [Scenario pipeline](architecture/scenario-pipeline.md) → [Open/deep scenarios](architecture/open-deep-scenarios.md) → [Current status](planning/current-status.md).
+
+## Status labels
+
+- **Current** — exists in Linkport today (Quay is still requirements-only until implementation).
+- **Proposed** — defined in Quay’s requirements/architecture, not yet implemented.
+- **Gap** — no implementation or contract surface yet; needs a decision or new work.
+- **External** — intentionally outside Linkport and Quay: PASO P2P/overlay, coordination/control algorithms, policy/authority, simulation/TA3, etc.
+
+## Related products
+
+- Linkport (contract/ports/endpoint/conformance): <https://github.com/LatentLink/linkport>
+- PASO (external Partition-Aware Sparse Operation P2P/overlay): <https://github.com/LatentLink/paso>
+- Upstream DICE context: <https://github.com/LatentLink/latentlink-dice>

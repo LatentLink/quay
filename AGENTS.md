@@ -4,7 +4,7 @@
 
 Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport adaptors. It is a separate repository/product: Linkport remains the contract and conformance harness, and Quay implements runtime/engine concerns behind Linkport’s southbound provider ports.
 
-The current engineering requirements draft is in [`docs/dice-inference-runtime-and-engine.md`](docs/dice-inference-runtime-and-engine.md). The composition/deployment pattern and open/deep scenario validation (including P2P/overlay expectations and current-vs-proposed status) are in [`docs/composition-pattern-and-scenario-validation.md`](docs/composition-pattern-and-scenario-validation.md). The PASO (Partition-Aware Sparse Operation) P2P/overlay topology requirements and DICE stack (`00`–`09`) responsibility mapping are in [`docs/p2p-overlay-topology-and-dice-mapping.md`](docs/p2p-overlay-topology-and-dice-mapping.md). Architecture and implementation planning are intentionally pending.
+Documentation is an Obsidian-style vault under [`docs/`](docs/Home.md), organized by area: [Architecture](docs/architecture/Home.md), [Requirements](docs/requirements/Home.md), [Program](docs/program/Home.md), [Reference](docs/reference/Home.md), and [Planning](docs/planning/Home.md). Architecture and implementation planning are intentionally pending. P2P/overlay docs (PASO P2P/overlay topology, `P2P-*` requirements, transport scenarios) live in the separate PASO repository: <https://github.com/LatentLink/paso>.
 
 ## Tooling baseline
 
@@ -29,6 +29,6 @@ CI runs the same baseline plus vulnerability scanning and gated CodeQL/dependenc
 - Keep the repository on the `go.mod` toolchain floor; do not add newer language/library features without raising the floor intentionally.
 - Use the Taskfile for local quality checks; do not add a Makefile.
 - Use standard Markdown relative links and keep docs free of local machine paths; `task docs:links` validates links.
-- Do not commit editor/workspace state, environment files, or build artifacts.
+- Organize `docs/` as an Obsidian-style vault: YAML frontmatter (`title`, `status`, `tags`), area `Home.md` hubs, and standard relative Markdown links. Do not commit `.obsidian/` workspace state, environment files, or build artifacts.
 - Keep Quay boundaries separate from Linkport: no Linkport contract/ports/policy/coordination algorithms in this repo unless an explicit architecture decision says otherwise.
 - Record engineering decisions and implementation requirements as the architecture is planned; update this file and `docs/` when boundaries or commands change.

@@ -1,3 +1,9 @@
 # Quay
 
 Local, DICE-aligned inference runtime and engine wrapper for Linkport adaptors — model/session lifecycle, resource-aware scheduling, heterogeneous open/closed engines, control hooks, containment, and telemetry.
+
+Documentation: [`docs/Home.md`](docs/Home.md)
+
+Related repositories:
+- [Linkport](https://github.com/LatentLink/linkport) — Local Adaptor Contract, ports, endpoint, and conformance harness
+- [PASO](https://github.com/LatentLink/paso) — external Partition-Aware Sparse Operation P2P/overlay

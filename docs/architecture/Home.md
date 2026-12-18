@@ -1,0 +1,22 @@
+---
+title: Architecture
+status: active
+tags: [quay, architecture, home]
+---
+
+# Architecture
+
+Quay runtime/engine boundaries, composition with Linkport, state/coordination boundaries, and open/deep scenario validation. Part of the [Quay documentation](../Home.md).
+
+## Contents
+
+- [Overview and composition](overview.md) — terms/boundaries, DICE local-adaptor vs Linkport plugs, composition/deployment shape, ownership matrix, deployment defaults
+- [Consensus and state boundaries](consensus-and-state-boundaries.md) — consensus ownership, capability-state discovery, no authoritative global team-view memory
+- [Scenario pipeline](scenario-pipeline.md) — shared open/deep pipeline, coordination plug demultiplex, Quay/Linkport invariants
+- [Open/deep scenarios](open-deep-scenarios.md) — scenarios 1–3 from the Quay/Linkport perspective, ownership/status, Quay-relevant edge cases
+
+## Related
+
+- [Runtime requirements](../requirements/runtime-requirements.md)
+- [Engine requirements](../requirements/engine-requirements.md)
+- [PASO scenario validation](https://github.com/LatentLink/paso/blob/main/docs/scenarios/transport-validation.md)
