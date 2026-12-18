@@ -18,7 +18,7 @@ Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport a
 | **Reference** | Linkport southbound mapping/gaps, battlefield/transition constraints, and Ollama pattern exploration | [Reference Home](reference/Home.md) |
 | **Planning** | Architecture options, current status, open questions/decisions, and verification evidence | [Planning Home](planning/Home.md) |
 
-Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.md](../TASKS.md). Post-M6 audit remediation is tracked in [ROADMAP-POST-M6.md](../ROADMAP-POST-M6.md), [Audit Traceability](planning/audit-traceability.md), and [Linkport Northbound Impact](planning/linkport-northbound-impact.md).
+Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.md](../TASKS.md). Post-M6 audit remediation is tracked in [ROADMAP-POST-M6.md](../ROADMAP-POST-M6.md), [Audit Traceability](planning/audit-traceability.md), and [Linkport Northbound Impact](planning/linkport-northbound-impact.md). For practical examples of the new CLI/APIs and operational behavior, see [Usage Examples — Post-M6 Features](architecture/usage-examples.md).
 
 ## Recommended paths
 
