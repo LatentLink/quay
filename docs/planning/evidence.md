@@ -157,6 +157,10 @@ Add one row per completed task/milestone: date, requirement IDs verified, comman
 - Final local gates on current Quay tree: `GOTOOLCHAIN=go1.27.5 task check` passed (fmt, tidy, vet, lint, lint:smoke, archtest, race/shuffle tests, build, workflows, docs links 40 files + 7 checker tests); `task cover` passed at 79.9% (threshold 75.0%); `task vuln` reported no vulnerabilities; `task docs:links` passed. Linkport `task check` passed (78 docs + 7 tests), `task cover` 80.7% passed, `task vuln` clean.
 - Residual boundaries explicitly documented in ADR-0004 §10 and audit-traceability closure rules (Linkport pin bump/composition wiring pending publication; protocol-echo cache receipts; cancel-only drain without join; no shipped production history writer; best-effort telemetry reservations under protected-only flood; bounded within-skew trust wedge; caller-invoked B3 revalidation; `certification_claim: none`). H5 follow-up validation confirmation recorded separately.
 
+## 2026-12-18 — H5 final validation closure
+
+See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5 frontier/reviewer conditional findings, fixes, and follow-up verdicts. Snapshot byte-cap/disable/clear and `user` role ContextRef artifact fixes were applied after follow-up validation. Frontier follow-up verdict: PASS; reviewer follow-up verdict: conditional pass with no blocking/high findings (R1–R3 addressed/recorded; per-scope quota fairness and `sessionOpsMu` callback-latency advisories recorded in ADR-0004 §10). Final gates on the closed tree (Quay HEAD `b9db650` + residual doc/code commit): `GOTOOLCHAIN=go1.27.5 task check` passed (fmt, tidy, vet, lint, lint:smoke, archtest, race/shuffle tests, build, workflows, docs links 41 files + 7 checker tests); `task cover` passed at 79.8% (threshold 75.0%); `task vuln` clean; `task docs:links` passed. Linkport `13ae054`/`787228a`: `task check` passed (78 docs + 7 tests), cover 80.7% passed, vuln clean. Residuals remain explicit; `certification_claim: none`.
+
 ## Related notes
 
 - [Current status](current-status.md)

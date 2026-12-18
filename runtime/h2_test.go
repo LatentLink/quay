@@ -397,8 +397,8 @@ func TestH2GenerateWithContextHygieneBudgetAndConflictResolution(t *testing.T) {
 	if !strings.Contains(refJoined, "artifact-ref-content") {
 		t.Fatalf("ContextRef artifact not resolved into context: %q", refJoined)
 	}
-	if len(seenContext) == 0 || seenContext[0].Role != "system" || seenContext[0].Parts[0].Text != "artifact-ref-content" {
-		t.Fatalf("ContextRef artifact role/order = %+v, want leading system artifact", seenContext)
+	if len(seenContext) == 0 || seenContext[0].Role != "user" || seenContext[0].Parts[0].Text != "artifact-ref-content" {
+		t.Fatalf("ContextRef artifact role/order = %+v, want leading user artifact", seenContext)
 	}
 	if strings.Contains(refJoined, "evaluator-ref-secret") {
 		t.Fatalf("evaluator artifact resolved through ContextRef: %q", refJoined)

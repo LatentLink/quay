@@ -31,7 +31,7 @@ Quay and Linkport current-vs-proposed status across the open/deep scenarios. **C
 
 ## Post-M6 remediation status
 
-M0–M6 remain the completed baseline. Post-M6 audit remediation H0–H4 is implemented and documented in [ROADMAP-POST-M6.md](../../ROADMAP-POST-M6.md) and [Audit Traceability](audit-traceability.md): H1 assurance receipts/unknown resources/conformance evidence gate, H2 control/containment/context/visibility semantics, H3 lifecycle/trust/deadlines/telemetry/recovery/composition hardening, and H4 external-gap registry/optional thin `cmd/quay`/local Linkport containment extensions (`13ae054/787228a`; Quay pin bump pending publication). H5 final frontier/reviewer validation and local gates are the remaining closure step; no operational certification or DICE program-validation claim is made.
+M0–M6 remain the completed baseline. Post-M6 audit remediation H0–H4 is implemented and documented in [ROADMAP-POST-M6.md](../../ROADMAP-POST-M6.md) and [Audit Traceability](audit-traceability.md): H1 assurance receipts/unknown resources/conformance evidence gate, H2 control/containment/context/visibility semantics, H3 lifecycle/trust/deadlines/telemetry/recovery/composition hardening, and H4 external-gap registry/optional thin `cmd/quay`/local Linkport containment extensions (`13ae054/787228a`; Quay pin bump pending publication). H5 final full-tree frontier/reviewer validation and local gates completed (see [H5 validation record](audits/2026-12-18-h5-validation.md) and [Verification Evidence](evidence.md)); no operational certification or DICE program-validation claim is made.
 
 ## Related notes
 

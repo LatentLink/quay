@@ -501,7 +501,7 @@ func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBud
 func contextEntryFromArtifact(artifact MemoryArtifact) ContextEntry {
 	confidence := artifact.Confidence
 	return ContextEntry{
-		Key: artifact.Key, Role: "system",
+		Key: artifact.Key, Role: "user",
 		Parts:      []engine.InputPart{{Modality: engine.ModalityText, Text: string(artifact.Value)}},
 		Provenance: artifact.Provenance, Confidence: confidence,
 		Visibility: "agent", ObservedAt: artifact.ObservedAt, Freshness: artifact.Freshness,

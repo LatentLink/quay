@@ -11,16 +11,4 @@
 
 ## Queue
 
-H0–H4 post-M6 remediation tasks are complete and removed from the active queue after acceptance/verification evidence in [docs/planning/evidence.md](docs/planning/evidence.md); closure ledger remains [docs/planning/audit-traceability.md](docs/planning/audit-traceability.md). Remaining active task:
-
-### H5 — Final frontier re-validation and closure
-
-- **ID:** `h5-final-frontier-validation`
-- **Tags:** post-m6, frontier, audit, validation
-- **Milestone:** H5
-- **Details:** Run final full-tree frontier systems/DICE audit over all remediation changes and explicitly cover files/channels the first audit did not read (`conformance/checks.go`, `report.go`, `scenarios_test.go`, `runtime_conformance_test.go`, `harnessports/`, `testkit/`, `composition/manifest.go`, full `mock.go`/`repro`/`loadharness`/`diagnostics`, `docs/architecture/overview.md`, `ports-and-adapters.md`, ADR-0001/0002, `battlefield-constraints.md`, `ollama-exploration.md`, `current-status.md`, `.github/workflows`, Taskfile, and run vulnerability scan); verify every canonical attention ID (`AUD-L*`, `AUD-R*`, `AUD-B*`, `AUD-E*`, `AUD-P1`–`P4`, `AUD-D1`–`D7`, `AUD-REC*`) plus non-ID observations is fixed, external-boundary documented, or deferred with explicit trigger; verify Linkport amendments preserve boundaries; run independent reviewer pass; update evidence/roadmap/tasks/coverage/current status and close audit matrix.
-- **Files:** `docs/planning/audits/`, `docs/planning/audit-traceability.md`, `docs/planning/evidence.md`, `ROADMAP-POST-M6.md`, `TASKS.md`, `docs/program/dice-coverage-matrix.md`
-- **Acceptance:** Frontier closure report records no unexplained gaps; all findings closed with evidence; no overclaim; all local gates pass; TASKS queue clean for completed items.
-- **Verification:** Final frontier audit result; reviewer pass; `GOTOOLCHAIN=go1.27.5 task check`, `task cover` (≥75%), `task vuln`, `task docs:links`; Linkport gates if amended.
-- **Blocked by:** H0–H4 tasks (complete)
-- **Blocked:** final frontier/reviewer pass and local gates
+No active tasks — M0–M6 baseline and post-M6 H0–H5 remediation are complete in [ROADMAP.md](ROADMAP.md) and [ROADMAP-POST-M6.md](ROADMAP-POST-M6.md). Verification evidence is in [docs/planning/evidence.md](docs/planning/evidence.md); final validation is in [docs/planning/audits/2026-12-18-h5-validation.md](docs/planning/audits/2026-12-18-h5-validation.md); audit closure is in [docs/planning/audit-traceability.md](docs/planning/audit-traceability.md). External operator actions (Linkport publication/pin bump/composition containment wiring) remain tracked in [external-deployment-gaps.md](docs/planning/external-deployment-gaps.md). Add future task blocks here with IDs/tags/milestone metadata before starting work.

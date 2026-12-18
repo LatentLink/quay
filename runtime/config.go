@@ -31,13 +31,14 @@ type Config struct {
 
 	// Local resource/lifecycle/trust bounds (configurable local policy, not
 	// DICE notional thresholds). Zero values normalize to safe defaults.
-	TrustMaxClockSkew    time.Duration
-	MaxSessions          int
-	SessionIdleTTL       time.Duration
-	KVCheckpointMaxBytes int
-	MaxContextBytes      int
-	MaxArtifactBytes     int
-	MaxEvictedSnapshots  int
+	TrustMaxClockSkew       time.Duration
+	MaxSessions             int
+	SessionIdleTTL          time.Duration
+	KVCheckpointMaxBytes    int
+	MaxContextBytes         int
+	MaxArtifactBytes        int
+	MaxEvictedSnapshots     int
+	MaxEvictedSnapshotBytes int
 
 	// Admission/scheduling policy (host-local; configurable, not DICE
 	// notional thresholds).
@@ -53,24 +54,25 @@ type Config struct {
 // hidden learning.
 func DefaultConfig() Config {
 	return Config{
-		Environment:           "local",
-		RuntimeVersion:        "dev",
-		ParallelSlots:         1,
-		TruncationPolicy:      "prefix_keep",
-		PromptCacheMode:       engine.PromptCacheDefault,
-		Timebase:              measure.Timebase{ID: "runtime-utc"},
-		KVCheckpointRetention: kv.DefaultRetention,
-		TelemetryRetention:    telemetry.DefaultRetention,
-		ContainmentMaxEvents:  containment.DefaultMaxEvents,
-		TrustMaxClockSkew:     5 * time.Minute,
-		MaxSessions:           128,
-		SessionIdleTTL:        0, // auto TTL eviction disabled by default (explicit policy opt-in)
-		KVCheckpointMaxBytes:  16 << 20,
-		MaxContextBytes:       4 << 20,
-		MaxArtifactBytes:      4 << 20,
-		MaxEvictedSnapshots:   64,
-		MaxQueuedRequests:     DefaultMaxQueuedRequests,
-		Recovery:              recovery.DefaultPolicy(),
+		Environment:             "local",
+		RuntimeVersion:          "dev",
+		ParallelSlots:           1,
+		TruncationPolicy:        "prefix_keep",
+		PromptCacheMode:         engine.PromptCacheDefault,
+		Timebase:                measure.Timebase{ID: "runtime-utc"},
+		KVCheckpointRetention:   kv.DefaultRetention,
+		TelemetryRetention:      telemetry.DefaultRetention,
+		ContainmentMaxEvents:    containment.DefaultMaxEvents,
+		TrustMaxClockSkew:       5 * time.Minute,
+		MaxSessions:             128,
+		SessionIdleTTL:          0, // auto TTL eviction disabled by default (explicit policy opt-in)
+		KVCheckpointMaxBytes:    16 << 20,
+		MaxContextBytes:         4 << 20,
+		MaxArtifactBytes:        4 << 20,
+		MaxEvictedSnapshots:     64,
+		MaxEvictedSnapshotBytes: 8 << 20,
+		MaxQueuedRequests:       DefaultMaxQueuedRequests,
+		Recovery:                recovery.DefaultPolicy(),
 	}
 }
 
@@ -118,8 +120,8 @@ func normalizeConfig(c Config) Config {
 	if c.MaxArtifactBytes == 0 {
 		c.MaxArtifactBytes = defaults.MaxArtifactBytes
 	}
-	if c.MaxEvictedSnapshots == 0 {
-		c.MaxEvictedSnapshots = defaults.MaxEvictedSnapshots
+	if c.MaxEvictedSnapshotBytes == 0 {
+		c.MaxEvictedSnapshotBytes = defaults.MaxEvictedSnapshotBytes
 	}
 	if c.MaxConcurrentRequests == 0 {
 		c.MaxConcurrentRequests = c.ParallelSlots
@@ -197,6 +199,9 @@ func (c Config) Validate() error {
 	if c.MaxEvictedSnapshots < 0 {
 		return invalid("config.validate", "max_evicted_snapshots", "must be non-negative")
 	}
+	if c.MaxEvictedSnapshotBytes < 0 {
+		return invalid("config.validate", "max_evicted_snapshot_bytes", "must be non-negative")
+	}
 	if c.MaxConcurrentRequests <= 0 {
 		return invalid("config.validate", "max_concurrent_requests", "must be positive")
 	}
@@ -268,6 +273,7 @@ type EffectiveConfig struct {
 	MaxContextBytes         int
 	MaxArtifactBytes        int
 	MaxEvictedSnapshots     int
+	MaxEvictedSnapshotBytes int
 	MaxConcurrentRequests   int
 	MaxQueuedRequests       int
 	PerSessionMaxConcurrent int
@@ -314,6 +320,7 @@ func (c Config) Effective() (EffectiveConfig, error) {
 		MaxContextBytes:         normalized.MaxContextBytes,
 		MaxArtifactBytes:        normalized.MaxArtifactBytes,
 		MaxEvictedSnapshots:     normalized.MaxEvictedSnapshots,
+		MaxEvictedSnapshotBytes: normalized.MaxEvictedSnapshotBytes,
 		MaxConcurrentRequests:   normalized.MaxConcurrentRequests,
 		MaxQueuedRequests:       normalized.MaxQueuedRequests,
 		PerSessionMaxConcurrent: normalized.PerSessionMaxConcurrent,

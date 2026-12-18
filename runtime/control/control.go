@@ -614,9 +614,10 @@ func (s *State) Restore(snapshot Snapshot) error {
 	return nil
 }
 
-// SupportedHooks reports the runtime-local control hooks available for a
-// model descriptor. Steering is additionally capability-gated on open/deep
-// profiles that declare it.
+// SupportedHooks reports the runtime-local control hooks advertised for a
+// model descriptor. Hooks with no implemented actuation path (intervention,
+// context/memory, steering target) are not advertised; target-hook capability
+// gating remains available for an explicit future actuation boundary.
 func SupportedHooks(_ engine.ModelDescriptor) []string {
 	// Only hooks with an implemented runtime-local effect/record are declared:
 	// intervention has no actuation boundary yet and is intentionally omitted so

@@ -135,6 +135,14 @@ func (h *Host) releaseScope(ctx context.Context, scope, reason string, provenanc
 		return invalid(op, "reason", "must not be empty")
 	}
 	provenance = h.redactProvenance(provenance)
+	if err := h.trustReleaseBlocked(op, scope); err != nil {
+		h.emit(TelemetryEvent{
+			EventType: "scope_containment_event", Severity: "error", Visibility: TelemetryVisibilityEvaluator,
+			Provenance: provenance,
+			Payload:    map[string]any{"action": "release_refused", "scope": scope, "reason": h.redactString(err.Error())},
+		})
+		return err
+	}
 	sessions := h.sessionsForScope(scope)
 	var errs []error
 	for _, session := range sessions {

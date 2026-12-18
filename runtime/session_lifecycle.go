@@ -119,17 +119,41 @@ func (h *Host) evictSession(ctx context.Context, session *Session) bool {
 		return false
 	}
 	delete(h.sessions, key)
+	retained := false
 	if h.config.MaxEvictedSnapshots > 0 {
-		if h.evictedSnapshots == nil {
-			h.evictedSnapshots = make(map[sessionKey]SessionSnapshot)
+		snapshotBytes := sessionSnapshotBytes(snapshot)
+		if snapshotBytes <= h.config.MaxEvictedSnapshotBytes {
+			if h.evictedSnapshots == nil {
+				h.evictedSnapshots = make(map[sessionKey]SessionSnapshot)
+			}
+			// Replace any older snapshot for the same key without duplicate order entries.
+			if _, exists := h.evictedSnapshots[key]; exists {
+				delete(h.evictedSnapshots, key)
+				for i, ordered := range h.evictedOrder {
+					if ordered == key {
+						h.evictedOrder = slices.Delete(h.evictedOrder, i, i+1)
+						break
+					}
+				}
+			}
+			totalBytes := 0
+			for _, existing := range h.evictedSnapshots {
+				totalBytes += sessionSnapshotBytes(existing)
+			}
+			for len(h.evictedOrder) > 0 && (len(h.evictedOrder) >= h.config.MaxEvictedSnapshots || totalBytes+snapshotBytes > h.config.MaxEvictedSnapshotBytes) {
+				oldest := h.evictedOrder[0]
+				h.evictedOrder = h.evictedOrder[1:]
+				if old, ok := h.evictedSnapshots[oldest]; ok {
+					totalBytes -= sessionSnapshotBytes(old)
+					delete(h.evictedSnapshots, oldest)
+				}
+			}
+			if len(h.evictedOrder) < h.config.MaxEvictedSnapshots && totalBytes+snapshotBytes <= h.config.MaxEvictedSnapshotBytes {
+				h.evictedSnapshots[key] = snapshot
+				h.evictedOrder = append(h.evictedOrder, key)
+				retained = true
+			}
 		}
-		for len(h.evictedOrder) >= h.config.MaxEvictedSnapshots && len(h.evictedOrder) > 0 {
-			oldest := h.evictedOrder[0]
-			h.evictedOrder = h.evictedOrder[1:]
-			delete(h.evictedSnapshots, oldest)
-		}
-		h.evictedSnapshots[key] = snapshot
-		h.evictedOrder = append(h.evictedOrder, key)
 	}
 	h.sessionsMu.Unlock()
 	_ = session.Wipe(context.WithoutCancel(ctx))
@@ -137,7 +161,7 @@ func (h *Host) evictSession(ctx context.Context, session *Session) bool {
 	h.emit(TelemetryEvent{
 		EventType: "session_evicted", Severity: "info", Visibility: TelemetryVisibilityEvaluator,
 		SessionID: ref.SessionID,
-		Payload:   map[string]any{"scope": ref.Scope, "reason": "idle_or_capacity", "snapshot_retained": h.config.MaxEvictedSnapshots > 0},
+		Payload:   map[string]any{"scope": ref.Scope, "reason": "idle_or_capacity", "snapshot_retained": retained},
 	})
 	return true
 }
@@ -148,6 +172,9 @@ func (h *Host) TakeEvictedSnapshot(ref SessionRef) (SessionSnapshot, bool) {
 	key := sessionKey{scope: ref.Scope, id: ref.SessionID}
 	h.sessionsMu.Lock()
 	defer h.sessionsMu.Unlock()
+	if h.closed {
+		return SessionSnapshot{}, false
+	}
 	snapshot, ok := h.evictedSnapshots[key]
 	if !ok {
 		return SessionSnapshot{}, false
@@ -264,3 +291,20 @@ func (h *Host) SessionCount() int {
 // AutoEvictIdleSessions returns whether automatic TTL eviction is active based
 // on the configured SessionIdleTTL.
 func (h *Host) IdleSessionTTL() time.Duration { return h.config.SessionIdleTTL }
+
+func sessionSnapshotBytes(snapshot SessionSnapshot) int {
+	total := 0
+	for _, entry := range snapshot.Context {
+		total += len(entry.Key) + len(entry.Role)
+		for _, part := range entry.Parts {
+			total += len(part.Text) + len(part.Data) + len(part.Name) + len(part.MIMEType)
+		}
+	}
+	for _, artifact := range snapshot.Memory.Artifacts {
+		total += len(artifact.Key) + len(artifact.Value)
+	}
+	for _, checkpoint := range snapshot.KV.Checkpoints {
+		total += len(checkpoint.Data)
+	}
+	return total
+}

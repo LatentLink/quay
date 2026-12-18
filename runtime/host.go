@@ -284,6 +284,8 @@ func (h *Host) Shutdown(ctx context.Context) error {
 		h.mu.Unlock()
 		h.sessionsMu.Lock()
 		clear(h.sessions)
+		clear(h.evictedSnapshots)
+		h.evictedOrder = nil
 		h.sessionsMu.Unlock()
 		return nil
 	}
