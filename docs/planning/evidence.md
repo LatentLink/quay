@@ -237,8 +237,23 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Removed `docs/planning/external-repos/{drydock,convoy,beacon}.md`; updated `external-repos/Home.md` work-order/table/migration convention with migrated repo pointers; retained cross-repo index rows in `external-component-map.md`/`external-deployment-gaps.md`.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (60 Markdown files + 7 checker tests). New repo docs vaults: frontmatter and relative-link/path checks passed (16/18/16 files); no implementation/tests exist yet.
 
+## 2026-12-18 — Mandate/Vouch/Lookout docs migrated out of Quay planning
+
+- Created docs vaults in sibling `mandate/docs`, `vouch/docs`, and `lookout/docs` plus base repo setup (`go.mod`/`doc.go`, Taskfile, pinned tools, `.golangci.yml` depguard rules, `tools/archtest`, `tools/check_depguard.py`, docs link/coverage checkers, `.editorconfig`/`.gitattributes`/`.gitignore`, CI/vuln/CodeQL/dependency-review/Scorecard workflows, `SECURITY.md`, `AGENTS.md`).
+- First frontier audit returned CONDITIONAL on docs/PASS on base scaffold; fixes applied:
+  - Mandate: implements southbound `ports.AuthorityPort`/`ports.ConstraintEvaluator`; endpoint owns northbound `AuthorityGatePort`/`ModePort` (no mode provider slot) and lease storage/matching/fallback; documented endpoint acceptance obligations (decision echo/match, enums, complete `CheckedRefs`, `AuthorizationDecision` has no issuer/signature field) and delegation/targeting-policy open question.
+  - Vouch: restricted emitted credential statuses to Linkport enum `valid`/`expired`/`revoked`/`unknown` (`invalid` breaks `ValidateTrustEvidence`); made `adapters/quay` required and `adapters/linkport` mapping-only; narrow sink port/local fakes instead of mock Quay facade; corrected TrustProvider direction.
+  - Lookout: documented `EmitFailureSignal` does not invoke containment and Quay containment timeline needs explicit Convoy composition-root forward or Order-0 propagation seam; Beacon owns external event-sink/export slot and Lookout claims neither; deferred `adapters/beacon` until Beacon public package; narrow local ports/local fakes; fixed signal label.
+  - Added upstream-source traceability, evidence records, root stdlib-only archtest rule, per-repo synthetic fixtures, stricter depguard smoke assertions/cleanup.
+- Frontier follow-up: PASS on all three (remaining low nits fixed: roadmap coverage number, requirement traceability citations, precise EventSink slot wording).
+- Reviewer hardening applied: scoped own-module imports in archtest/depguard (core vs adapters/cmd/tools/root; adapters cannot import cmd/tools/root/linkport endpoint), Quay-parity stdlib exclusions, unknown-package flagging, exact synthetic violation-set assertions, complete depguard smoke cases/fixtures, fail-closed empty coverage profile, and tailored SECURITY scope.
+- Local verification in each new repo: `task check` passed (including 11 depguard smoke cases); `task cover` 89.5% (threshold 75.0%, tools/archtest only); `task vuln` clean; `task docs:links` passed (17 Markdown files + 7 checker tests).
+- Removed `docs/planning/external-repos/{mandate,vouch,lookout}.md`; updated `external-repos/Home.md` work-order/migrated/seed tables and `coord` repository map/coordination rules.
+- Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (57 Markdown files + 7 checker tests).
+
 ## Related notes
 
 - [Current status](current-status.md)
 - [Open questions](open-questions.md)
 - [Roadmap](../../ROADMAP.md)
+
