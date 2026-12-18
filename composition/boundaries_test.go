@@ -286,3 +286,41 @@ func TestCompositionEffectfulCommandFailsClosedOnUnknownResourceUsage(t *testing
 		t.Fatalf("provider dispatched with unknown resource usage: %d", provider.commandCalls)
 	}
 }
+
+func TestCompositionEndpointContainmentPropagatesToRuntimeScope(t *testing.T) {
+	bundle, err := composition.New(t.Context(), configFor(engine.ProfileOpenDeep))
+	if err != nil {
+		t.Fatalf("composition.New() = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := bundle.Shutdown(context.Background()); err != nil {
+			t.Errorf("Shutdown() = %v", err)
+		}
+	})
+	scope := bundle.Manifest.AdaptorID
+	ref := runtime.SessionRef{SessionID: "s1", Scope: scope}
+	session, err := bundle.Host.OpenSession(t.Context(), ref)
+	if err != nil {
+		t.Fatalf("OpenSession() = %v", err)
+	}
+	if _, err := bundle.Endpoint.Contain(t.Context(), contract.ContainmentRequest{
+		RequestID: "contain-1", Reason: "test endpoint containment",
+		Provenance: contract.Provenance{Source: "controller"},
+	}); err != nil {
+		t.Fatalf("Endpoint.Contain() = %v", err)
+	}
+	if !bundle.Host.ScopeContained(scope) || bundle.Host.EgressAllowed(ref) || session.ContainmentState() != runtime.ContainmentStateContained {
+		t.Fatalf("endpoint containment did not propagate to runtime scope: contained=%t egress=%t state=%q",
+			bundle.Host.ScopeContained(scope), bundle.Host.EgressAllowed(ref), session.ContainmentState())
+	}
+	if _, err := bundle.Endpoint.ReleaseContainment(t.Context(), contract.ContainmentRequest{
+		RequestID: "release-1", Reason: "test endpoint release",
+		Provenance: contract.Provenance{Source: "controller"},
+	}); err != nil {
+		t.Fatalf("Endpoint.ReleaseContainment() = %v", err)
+	}
+	if bundle.Host.ScopeContained(scope) || !bundle.Host.EgressAllowed(ref) {
+		t.Fatalf("endpoint release did not release runtime scope: contained=%t egress=%t",
+			bundle.Host.ScopeContained(scope), bundle.Host.EgressAllowed(ref))
+	}
+}

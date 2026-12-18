@@ -157,6 +157,7 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 		Constraints:             config.Constraints,
 		ResourceLinkTime:        adapter,
 		Trust:                   adapter,
+		Containment:             adapter,
 		Now:                     config.Now,
 		RetentionLimit:          config.RetentionLimit,
 	})

@@ -180,6 +180,14 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Renamed roadmap-named test files to domain names (`session_state_test.go`, `control_containment_test.go`, `security_hardening_test.go`, `session_active_internal_test.go`, `scheduling_recovery_test.go`, `repro_bundle_test.go`, `scale_test.go`, `cache_redaction_test.go`, `control_context_visibility_test.go`, `trust_lifecycle_recovery_test.go`, `session_lifecycle_test.go`, `binding_security_test.go`, `containment_context_test.go`, `shared_host_test.go`, `boundaries_test.go`) and removed milestone prefixes from all test/helper identifiers (`TestM4*`/`TestM5*`/`TestH*`, `newM4Host` -> `newLoadedHost`, `m4Result` -> `testGenerationResult`). Removed remaining roadmap-ID comments from Go code and updated current docs/filename references (historical audit report remains verbatim).
 - Verification: `GOTOOLCHAIN=go1.27.5 task check` passed (fmt, tidy, vet, lint, lint:smoke, archtest, race/shuffle tests, build, workflows, docs links 42 files + 7 checker tests); `task cover` 79.9% (threshold 75.0%); `task vuln` no vulnerabilities; `task docs:links` passed.
 
+
+## 2026-12-18 — Linkport publication pin bump and composition containment wiring
+
+- Linkport commits through `9533559` were pushed; Quay `go.mod`/`go.sum` now pin `github.com/LatentLink/linkport v0.0.0-20261218153052-9533559aafb6`.
+- Composition wires `endpoint.Options.Containment = adapter` so Linkport `Endpoint.Contain`/`ReleaseContainment` propagate to runtime scope containment/release; added `TestCompositionEndpointContainmentPropagatesToRuntimeScope`.
+- Updated current status/roadmap/ADR/requirements/traceability/linkport-impact docs to remove pending-publication wording.
+- Verification: Quay `GOTOOLCHAIN=go1.27.5 task check` passed; `task cover` 80.0% (threshold 75.0%); `task vuln` clean; `task docs:links` passed; `task demo:quay` and `task run:quay -- -engine mock -prompt hello` passed. Linkport `task check` passed (78 docs + 7 tests), `task cover` 80.7%, `task vuln` clean.
+
 ## Related notes
 
 - [Current status](current-status.md)

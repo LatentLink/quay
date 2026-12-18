@@ -17,7 +17,7 @@ Local, DICE-aligned inference runtime and engine wrapper for Linkport adaptors â
 - Reversible scope/session containment and data-preserving quarantine release; active-work-safe scope wipe.
 - Atomic `Host.GenerateWithContext` context assembly/hygiene/ContextRefs/conflict handling and mechanical `runtime.AgentSession` agent view.
 - Explicit cache-partition receipts (reference HTTP session cache refused), unknown-resource fail-closed enforcement, scoped/fail-closed trust evidence, bounded session/KV/artifact quotas with snapshot-retained eviction, configurable binding/HTTP timeouts, protected telemetry classes, and recovery drain/notification/cooldown.
-- Linkport optional containment propagation/release extensions implemented locally (`13ae054`/`787228a`); Quay pin bump/composition wiring awaits Linkport publication.
+- Linkport optional containment propagation/release extensions are implemented, pushed (`13ae054`/`787228a`/`3e103d7`/`9533559`), pinned in Quay (`v0.0.0-20261218153052-9533559aafb6`), and wired into composition `Options.Containment`.
 
 ## Running `cmd/quay`
 

@@ -175,12 +175,11 @@ Set `MaxEvictedSnapshots: 0` to disable snapshot retention. `Host.EvictIdleSessi
 - Telemetry hub protects containment/trust/recovery/availability/control/diagnostic/lifecycle classes against noisy admission/probe/resource traffic on a best-effort basis; eviction is counted separately from validation drops. Protected-only floods can still evict oldest retained events. Routine resource queries no longer emit telemetry churn.
 - Recovery drains/cancels affected active sessions deterministically, emits per-session `recovery_affected` telemetry (including stale-handle notices for idle bound sessions), and enforces configurable `RecoveryPolicy.AutoRecoverCooldown`. Blast-radius policy remains active/recent-windowed (`RecentWindow`).
 - Conformance is an evidence gate: `RunEngineSuite`/`RunHostSuite` require implementing-layer cache receipts and unknown-resource validation plus negative-mutant tests. Keep `RevalidateProbes` caller-invoked after restart/health changes.
-- Optional Linkport containment hooks (`ContainContainment`/`ReleaseContainment` on the Quay binding; `ports.ContainmentProvider`/`ports.FailureContainmentReleasePort` in Linkport local `13ae054`/`787228a`) are ready; Quay pin bump/composition `Options.Containment` wiring awaits Linkport publication (local-only no-push constraint).
+- Optional Linkport containment hooks (`ContainContainment`/`ReleaseContainment` on the Quay binding; `ports.ContainmentProvider`/`ports.FailureContainmentReleasePort` in Linkport local `13ae054`/`787228a`) are ready; Linkport is published and Quay pins `v0.0.0-20261218153052-9533559aafb6` with composition `Options.Containment` wired.
 
 ## 9. Residual boundaries to remember
 
 - No operational certification or DICE program-validation claim (`certification_claim: none`).
-- Linkport pin bump/composition containment wiring is an external operator action pending Linkport publication.
 - Cache partition receipts are protocol-echo assertions; no shipped transport proves partition enforcement beyond mock in-process keying (HTTP session cache refused).
 - Recovery drain cancels active work without a join barrier before unload.
 - No shipped production history writer appends turns automatically; `ContextRefs`/context assembly are explicit caller/controller paths.
