@@ -27,7 +27,23 @@ go run ./cmd/quay \
   -prompt "hello"
 ```
 
-Useful flags: `-engine mock|llamacpp-http`, `-profile`, `-adaptor-id`, `-agent-id`, `-model-id`, `-model-version`, `-model-hash`, `-context-window`, `-prompt`. Errors go to stderr with non-zero exit codes; prompts/secrets are not logged. Exit code `2` is invalid usage/configuration; `1` is runtime/startup/interaction failure.
+Taskfile shortcuts: `task run:quay -- <flags>` (passes flags to `cmd/quay`), `task demo:quay` (mock prompt), and `task run:quay:llamacpp` (requires `QUAY_BASE_URL`; optional `QUAY_MODEL_ID`, `QUAY_MODEL_VERSION`, `QUAY_MODEL_HASH`, `QUAY_PROMPT`).
+
+Expected output for the mock readiness and prompt runs:
+
+```json
+{"status":"ready","engine":"mock","adaptor_id":"agent-a","agent_id":"agent-a","model_id":"quay-mock"}
+{"status":"completed","engine":"mock","adaptor_id":"quay-cli","agent_id":"quay-agent","model_id":"quay-mock","output":"mock response: hello"}
+```
+
+What the summary shows:
+- `status`: `ready` when runtime/model/endpoint composition started successfully; `completed` after the optional single interaction succeeds.
+- `engine`: selected adapter (`mock` or `llamacpp-http`).
+- `adaptor_id` / `agent_id`: identity registered in the Linkport capability manifest (and runtime session scope).
+- `model_id`: model descriptor ID (mock identity flags are honored).
+- `output`: present only when `-prompt` was supplied.
+
+`cmd/quay` never starts a daemon or network listener; it composes, optionally runs one interaction, emits this JSON summary, and shuts down. It is a smoke-level proof of composition and endpoint interaction, not a diagnostics/telemetry dump or certification claim. Useful flags: `-engine mock|llamacpp-http`, `-profile`, `-adaptor-id`, `-agent-id`, `-model-id`, `-model-version`, `-model-hash`, `-context-window`, `-prompt` (`-h` prints flags). Errors go to stderr with non-zero exit codes; prompts/secrets are not logged. Exit code `2` is invalid usage/configuration; `1` is runtime/startup/interaction failure.
 
 See [ADR-0004 §8](decisions/ADR-0004-post-m6-assurance-semantics.md) and [External and Deployment Gaps](../planning/external-deployment-gaps.md) for deployment scope and external service hardening.
 

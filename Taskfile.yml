@@ -53,6 +53,34 @@ tasks:
       - 'echo "goimports (pinned): {{.GOIMPORTS_VERSION}}"'
       - 'echo "actionlint (pinned): {{.ACTIONLINT_VERSION}}"'
 
+  run:quay:
+    desc: "Run cmd/quay CLI (pass flags after --, e.g. task run:quay -- -engine mock -prompt hello)"
+    cmds:
+      - go run ./cmd/quay {{.CLI_ARGS}}
+
+  demo:quay:
+    desc: Run cmd/quay against the mock engine with a sample prompt
+    cmds:
+      - go run ./cmd/quay -engine mock -adaptor-id agent-a -agent-id agent-a -prompt "hello from quay"
+
+  run:quay:llamacpp:
+    desc: "Run cmd/quay against a literal-loopback llama.cpp server (requires QUAY_BASE_URL; optional QUAY_MODEL_ID/VERSION/HASH/PROMPT)"
+    cmds:
+      - |
+        set -eu
+        if [ -z "${QUAY_BASE_URL:-}" ]; then
+          echo "QUAY_BASE_URL is required (literal loopback http:// URL)" >&2
+          exit 2
+        fi
+        set -- -engine llamacpp-http -base-url "$QUAY_BASE_URL" \
+          -model-id "${QUAY_MODEL_ID:-llama-local}" \
+          -model-version "${QUAY_MODEL_VERSION:-1.0.0}" \
+          -model-hash "${QUAY_MODEL_HASH:-sha256:local}"
+        if [ -n "${QUAY_PROMPT:-}" ]; then
+          set -- "$@" -prompt "$QUAY_PROMPT"
+        fi
+        exec go run ./cmd/quay "$@"
+
   archtest:
     desc: Run architecture dependency tests
     cmds:

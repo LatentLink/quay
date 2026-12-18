@@ -32,6 +32,9 @@ task vuln         # govulncheck -test ./...
 task fmt          # gofmt + goimports
 task workflows    # actionlint
 task docs:links   # Markdown link/item checks + checker tests
+task run:quay     # thin cmd/quay CLI (CLI_ARGS after --; pass -h for flags)
+task demo:quay    # mock-backed cmd/quay smoke run with a sample prompt
+task run:quay:llamacpp # loopback llama.cpp HTTP run (QUAY_BASE_URL required)
 task tools        # install pinned tools into .bin
 task clean        # remove .bin and coverage artifacts
 ```

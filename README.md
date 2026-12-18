@@ -19,10 +19,38 @@ Local, DICE-aligned inference runtime and engine wrapper for Linkport adaptors â
 - Explicit cache-partition receipts (reference HTTP session cache refused), unknown-resource fail-closed enforcement, scoped/fail-closed trust evidence, bounded session/KV/artifact quotas with snapshot-retained eviction, configurable binding/HTTP timeouts, protected telemetry classes, and recovery drain/notification/cooldown.
 - Linkport optional containment propagation/release extensions implemented locally (`13ae054`/`787228a`); Quay pin bump/composition wiring awaits Linkport publication.
 
+## Running `cmd/quay`
+
+`cmd/quay` is an optional thin host-local composition-root CLI over the embedded runtime. It does not start a daemon or listen on a port; it constructs the explicit runtime/model/Linkport endpoint composition, prints one JSON summary, and shuts down.
+
 ```bash
+# Taskfile shortcuts
+task run:quay -- -engine mock -adaptor-id agent-a -agent-id agent-a
+task demo:quay
+
+# Direct invocation
 go run ./cmd/quay -engine mock -adaptor-id agent-a -agent-id agent-a
 go run ./cmd/quay -engine mock -prompt "hello"
+
+# Loopback llama.cpp HTTP server (base URL must be a literal loopback IP)
+go run ./cmd/quay \
+  -engine llamacpp-http \
+  -base-url http://127.0.0.1:8080 \
+  -model-id llama-local -model-version 1.0.0 -model-hash sha256:model \
+  -prompt "hello"
+
+# Or via Taskfile with environment variables
+QUAY_BASE_URL=http://127.0.0.1:8080 QUAY_PROMPT="hello" task run:quay:llamacpp
 ```
+
+Example output:
+
+```json
+{"status":"ready","engine":"mock","adaptor_id":"agent-a","agent_id":"agent-a","model_id":"quay-mock"}
+{"status":"completed","engine":"mock","adaptor_id":"agent-a","agent_id":"agent-a","model_id":"quay-mock","output":"mock response: hello"}
+```
+
+The summary reports composition status (`ready` or `completed`), selected engine, Linkport manifest adaptor/agent IDs, model descriptor ID, and the single-prompt output when provided. Errors go to stderr with exit code `2` for invalid usage/configuration and `1` for runtime/startup/interaction failure. This is a smoke-level proof of runtime composition and endpoint interaction, not a server, metrics endpoint, or operational certification.
 
 Related repositories:
 - [Linkport](https://github.com/LatentLink/linkport) â€” Local Adaptor Contract, ports, endpoint, and conformance harness
