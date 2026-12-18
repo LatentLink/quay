@@ -228,6 +228,15 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
   - Defer Sandtable/Bridge start and narrow Keyring/Keel/Governor/Bollard v1 scopes until seams are decided; sandbox/extras stay optional.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (63 Markdown files + 7 checker tests).
 
+
+## 2026-12-18 — Drydock/Convoy/Beacon docs migrated out of Quay planning
+
+- Created docs vaults in the sibling `drydock/docs`, `convoy/docs`, and `beacon/docs` repo directories from Quay external seed/component/gap/edge-device-composition sources.
+- Frontier validation: Drydock PASS; Convoy/Beacon CONDITIONAL; fixes applied (Convoy validate/probe split + manifest fields/cross-artifact/seams; Beacon EventSink/AuditEvents direction + Source=runtime poll/dedup/gap + repro limits; Drydock OQ-26/cache/prosumer/spec; AGENTS/planned links/proposed ADR; Quay architecture manifest sketch corrected).
+- Frontier follow-up approved removal after remaining consistency fixes; fixed Drydock validate/probe wording, Beacon roadmap Phase-1/BC-REQ-013 ordering/open-question, Convoy YAML comments/semantics, and Quay architecture manifest sketch (Convoy `docs/reference/node-manifest.md` authoritative).
+- Removed `docs/planning/external-repos/{drydock,convoy,beacon}.md`; updated `external-repos/Home.md` work-order/table/migration convention with migrated repo pointers; retained cross-repo index rows in `external-component-map.md`/`external-deployment-gaps.md`.
+- Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (60 Markdown files + 7 checker tests). New repo docs vaults: frontmatter and relative-link/path checks passed (16/18/16 files); no implementation/tests exist yet.
+
 ## Related notes
 
 - [Current status](current-status.md)

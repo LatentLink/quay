@@ -88,18 +88,20 @@ one node launcher / composition binary (Convoy)
 
 The config is the sum of everything needed to bring up the node, but should be a **schema-versioned node manifest** that references providers and separates core settings from provider-specific settings — not a kitchen-sink of algorithm logic in core.
 
-Target manifest v1 sketch (Convoy owns this schema; Drydock emits a model-artifact spec, **not** an `engine.ModelDescriptor`; the engine adapter constructs/owns the descriptor):
+The authoritative node-manifest v1 schema is maintained in `LatentLink/convoy` at `docs/reference/node-manifest.md`. Drydock emits a `drydock-model/v1` model-artifact spec, **not** an `engine.ModelDescriptor`; the engine adapter constructs/owns the descriptor and Convoy validates it offline. Sketch reflecting that contract:
 
 ```yaml
 version: v1
 node:
   id: edge-07
-  environment: field
-  runtime:                         # maps to runtime.Config; complete field mapping/defaults documented by Convoy
+  runtime:                         # maps to Quay runtime.Config; documented mapping/defaults owned by Convoy
+    environment: field
+    runtime_version: "1.0.0"
     parallel_slots: 1
     context_window_per_slot: 32768
     truncation_policy: prefix_keep
     prompt_cache_mode: default
+    timebase: {id: runtime-utc}
     max_sessions: 128
     max_sessions_per_scope: 64
     session_idle_ttl: 0
@@ -112,10 +114,14 @@ node:
     max_evicted_snapshot_bytes: 8388608
     adapter_cancel_timeout: 5s
     trust_max_clock_skew: 5m
+    containment_max_events: 0      # 0 normalizes to Quay default (not disabled)
     telemetry_retention: 1024
     max_concurrent_requests: 1
     max_queued_requests: 64
-    # plus trust/lifecycle/recovery fallback policy fields as supported by runtime.Config
+    per_session_max_concurrent: 0  # 0 = unset/no cap
+    per_session_max_queued: 0      # 0 = unset/no cap
+    fallback_models: {}
+    recovery: {blast_radius: session, recent_window: 5m, auto_recover_on_failure: false, auto_recover_cooldown: 30s}
 
 models:
   - id: scout-model
@@ -124,26 +130,22 @@ models:
     format: gguf                    # prepared artifact format; source may be safetensors
     profile: open_deep
     source: hf://org/model@<pinned-revision>  # Drydock resolves/prepares offline
-    model_spec: /var/lib/quay/models/scout/spec.json
+    model_spec: /var/lib/quay/models/scout/spec.json  # drydock-model/v1; digest must match models[].hash
     engine:
       kind: llamacpp
-      mode: subprocess              # subprocess | http_external (must be explicit)
+      mode: subprocess              # subprocess | http_external (explicit)
       binary_path: /usr/local/bin/llama-server
+      host: 127.0.0.1               # literal loopback required for subprocess
+      port: 8080                    # required 1..65535; no silent default
       model_path: /var/lib/quay/models/scout/model.gguf
       # http_external uses base_url: http://127.0.0.1:<port> instead
-      device: gpu0
-      launch: {gpu_layers: 0}        # explicit only; no silent -ngl/-t defaults
+      launch: {gpu_layers: 0, threads: 4, context_size: 32768, batch_size: 512, parallel_slots: 1, env_allowlist: [PATH, HOME]}
     context_window: 32768
     max_input_tokens: 8192
     modalities: [text]              # v1 text-only; VLM/VLA adapters are future work
-    capabilities: [...]             # declared capabilities/probes from descriptor
-    caches: {prompt_prefix: disabled, kv_cache: session, on_disk_kv_checkpoints: session, grammar_schema: disabled, disposable: true, quarantinable: true}
-    tokenizer: {name: ..., version: ..., vocab_size: ...} # derived from produced artifact
-    chat_template: {name: ..., version: ..., format: ...} # derived from produced artifact
-    license: {spdx: ..., name: ..., url: ...}
-    provenance: {source: hf://..., version: ..., digest: ..., notes: ...}
-    artifacts: [{id: ..., kind: ..., platform: ..., format: gguf, quantization: ..., digest: ..., size_bytes: ...}]
-    determinism: {...}
+    # capabilities/caches/tokenizer/template are adapter-derived/verified expectations, not arbitrary inputs
+    resource_envelope:
+      - {kind: memory, unit: bytes, limit: 4294967296, priority: 1}
 
 agents:                            # one Linkport endpoint/binding per agent; optional shared host/handle
   - adaptor_id: edge-07
@@ -154,11 +156,8 @@ agents:                            # one Linkport endpoint/binding per agent; op
 transport:
   paso:
     enabled: false                 # v1 laptop slice: disabled; PASO v0 required before enabling
-    listen: unix:///run/paso.sock
-    peers: []
-    store_forward: true
 
-providers:                         # v1: embedded-only until a provider protocol is defined
+providers:                         # v1: embedded-only until a versioned provider protocol exists
   coordination: {mode: embedded, config: ...}
   control:      {mode: embedded, config: ...}
   authority:    {mode: embedded, config: ...}
@@ -168,7 +167,7 @@ providers:                         # v1: embedded-only until a provider protocol
   model_registry: {mode: embedded, config: ...}
 ```
 
-`convoy validate` must construct the selected engine adapter offline, call the adapter-owned `Descriptor()`, and validate it (`engine.ModelDescriptor.Validate`) plus probe↔manifest agreement before start; it must not accept a manifest that only partially fills required descriptor fields. Runtime config remains immutable after `NewHost`; changing it requires restart. `Governor` therefore consumes resource/health reports and uses lifecycle calls (`Load`/`WarmUp`/`Unload`/`RestartModel`/`Recover`) rather than mutating runtime config in place.
+**Validation:** `convoy validate` must construct the selected engine adapter offline, call the adapter-owned `Descriptor()`, and validate it (`engine.ModelDescriptor.Validate`) plus `adapter.Validate(ctx, descriptor)` and manifest sufficiency — with **no probes and no side effects**. Probe↔manifest agreement requires a loaded handle and runs during `run` after load/warm (or `validate --probe`, documented as loading the engine). `validate` must not accept a manifest that only partially fills required descriptor fields. Convoy must pass `adapter.Descriptor()` into `composition.Model{Adapter, Descriptor}` and enforce cross-artifact agreement (`drydock-model/v1`, spec digest/artifacts[].digest == `models[].hash` and resolved path). Capabilities/caches are adapter-derived validation expectations; e.g. `HTTPProtocol` reports `prompt_prefix` and `on_disk_kv_checkpoints` disabled, and session prompt/KV cache requires a validated partition transport. Quay `LoadModel` currently passes no device assignment and llama.cpp launch has no device flag, so `device` is not a supported current seam. Runtime config remains immutable after `NewHost`; changing it requires restart. `Governor` therefore consumes resource/health reports and uses lifecycle calls (`Load`/`WarmUp`/`Unload`/`RestartModel`/`Recover`) rather than mutating runtime config in place.
 
 Config rules:
 
