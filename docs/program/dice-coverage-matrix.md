@@ -131,7 +131,7 @@ Scenario 1–3 conformance tests use an in-memory mock PASO transport (explicit 
 
 ## 2.11 Post-M6 audit remediation requirements (H0 decisions)
 
-The 2026-12-18 full systems/DICE audit and H0 decisions ([ADR-0004](../architecture/decisions/ADR-0004-post-m6-assurance-semantics.md), [audit traceability](../planning/audit-traceability.md)) added requirements for properties that were previously declared but not mechanically enforced. Implementation status stays `open`/`in progress` in the traceability ledger until H1–H5 evidence exists; this table records the requirement mapping, not closure.
+The 2026-12-18 full systems/DICE audit and H0 decisions ([ADR-0004](../architecture/decisions/ADR-0004-post-m6-assurance-semantics.md), [audit traceability](../planning/audit-traceability.md)) added requirements for properties that were previously declared but not mechanically enforced. Implementation status is tracked in the traceability ledger; all canonical H1–H5 remediation rows are closed as `fixed`, `external-boundary`, or `deferred` with explicit triggers per [Audit Traceability](../planning/audit-traceability.md); this table records requirement mapping.
 
 | Audit finding / DICE gap | New requirement(s) | DICE trace | Primary remediation phase |
 |---|---|---|---|
@@ -149,7 +149,7 @@ The 2026-12-18 full systems/DICE audit and H0 decisions ([ADR-0004](../architect
 
 External/deployment items remain external in [external-deployment-gaps.md](../planning/external-deployment-gaps.md); no DICE thresholds are hard-coded and `certification_claim: none` remains.
 
-**H4 implementation note:** external/deployment gap registry expanded with DICE layers/touchpoints/owners/triggers/audit links/boundary classification; optional thin `cmd/quay` composition-root CLI implemented (mock/llamacpp-http, explicit wiring/no daemon/no network listener); accepted Linkport IF-17/IF-18 containment propagation/release implemented locally (Linkport `13ae054`, gates passed) with optional Quay binding hooks; Quay pin bump/composition wiring deferred to Linkport publication (local-only no-push constraint). See [Verification Evidence](../planning/evidence.md) H4 entry.
+**H4 implementation note:** external/deployment gap registry expanded with DICE layers/touchpoints/owners/triggers/audit links/boundary classification; optional thin `cmd/quay` composition-root CLI implemented (mock/llamacpp-http, explicit wiring/no daemon/no network listener); accepted Linkport IF-17/IF-18 containment propagation/release implemented locally (Linkport `13ae054/787228a`, gates passed) with optional Quay binding hooks; Quay pin bump/composition wiring deferred to Linkport publication (local-only no-push constraint). See [Verification Evidence](../planning/evidence.md) H4 entry.
 
 
 **H3 implementation note:** scoped trust evidence with future-skew rejection/re-anchor/refusal telemetry and non-valid credential recovery refusal (`RT-51`); session close/TTL/capacity eviction with bounded context/artifact/KV stocks and snapshot continuity plus active/recent recovery blast radius (`RT-52`); binding default deadlines/priority and HTTP timeout (`AUD-L9`); protected telemetry event retention with separate eviction counter (`AUD-R1`); deterministic auto-recovery drain/notification and cooldown (`AUD-R2`/`E5`); closed-provider structured error classes (`AUD-E4`); explicit shared-host composition with per-scope trust boundaries (`AUD-P2`/`RT-51`). See [Verification Evidence](../planning/evidence.md) H3 entry.

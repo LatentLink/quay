@@ -397,6 +397,9 @@ func TestH2GenerateWithContextHygieneBudgetAndConflictResolution(t *testing.T) {
 	if !strings.Contains(refJoined, "artifact-ref-content") {
 		t.Fatalf("ContextRef artifact not resolved into context: %q", refJoined)
 	}
+	if len(seenContext) == 0 || seenContext[0].Role != "system" || seenContext[0].Parts[0].Text != "artifact-ref-content" {
+		t.Fatalf("ContextRef artifact role/order = %+v, want leading system artifact", seenContext)
+	}
 	if strings.Contains(refJoined, "evaluator-ref-secret") {
 		t.Fatalf("evaluator artifact resolved through ContextRef: %q", refJoined)
 	}
@@ -556,5 +559,40 @@ func TestH2AgentSessionVisibilityBoundary(t *testing.T) {
 		if _, ok := agentType.MethodByName(forbidden); ok {
 			t.Fatalf("AgentSession exposes evaluator/operator method %q", forbidden)
 		}
+	}
+}
+
+func TestH5ReleaseScopePreservesIndependentStoppedAndFallbackStates(t *testing.T) {
+	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+	prov := engine.Provenance{Source: "controller"}
+	active, _ := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "active", Scope: "agent-c"})
+	stopped, _ := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "stopped", Scope: "agent-c"})
+	fallback, _ := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "fallback", Scope: "agent-c"})
+	if err := stopped.Stop(t.Context(), "stop reason", prov); err != nil {
+		t.Fatalf("Stop() = %v", err)
+	}
+	if err := fallback.Fallback(t.Context(), "fallback reason", prov); err != nil {
+		t.Fatalf("Fallback() = %v", err)
+	}
+	if err := host.ContainScope(t.Context(), "agent-c", "scope contain", prov); err != nil {
+		t.Fatalf("ContainScope() = %v", err)
+	}
+	if stopped.ContainmentState() != runtime.ContainmentStateStopped || fallback.ContainmentState() != runtime.ContainmentStateFallback {
+		t.Fatalf("contain downgraded states: stopped=%q fallback=%q", stopped.ContainmentState(), fallback.ContainmentState())
+	}
+	if err := host.ReleaseScope(t.Context(), "agent-c", "scope release", prov); err != nil {
+		t.Fatalf("ReleaseScope() = %v", err)
+	}
+	if host.ScopeContained("agent-c") {
+		t.Fatal("scope latch remained after release")
+	}
+	if active.ContainmentState() != runtime.ContainmentStateActive || !active.EgressAllowed() {
+		t.Fatalf("active session not released: state=%q egress=%t", active.ContainmentState(), active.EgressAllowed())
+	}
+	if stopped.ContainmentState() != runtime.ContainmentStateStopped || stopped.EgressAllowed() {
+		t.Fatalf("ReleaseScope reactivated stopped session: state=%q egress=%t", stopped.ContainmentState(), stopped.EgressAllowed())
+	}
+	if fallback.ContainmentState() != runtime.ContainmentStateFallback || fallback.EgressAllowed() {
+		t.Fatalf("ReleaseScope reactivated fallback session: state=%q egress=%t", fallback.ContainmentState(), fallback.EgressAllowed())
 	}
 }

@@ -402,3 +402,14 @@ func TestClosedProviderErrorMappingCategoriesAndSanitization(t *testing.T) {
 	}
 	client.err = nil
 }
+
+func TestClosedProviderLoadMapsStructuredResourceErrors(t *testing.T) {
+	client := &fakeClient{resourcesErr: closedprovider.ErrRateLimited}
+	adapter := newAdapter(t, client, false)
+	descriptor := adapter.Descriptor()
+	_, err := adapter.Load(t.Context(), engine.LoadRequest{Model: descriptor, ResourceLimits: descriptor.ResourceEnvelope})
+	structured, ok := engine.AsError(err)
+	if !ok || structured.Kind != engine.ErrCapacity || !structured.Retryable {
+		t.Fatalf("Load(resource rate limited) = %v, want retryable capacity error", err)
+	}
+}

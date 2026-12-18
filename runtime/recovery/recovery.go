@@ -114,6 +114,7 @@ type Report struct {
 	Reason              string
 	Affected            []AffectedSession
 	Drained             []AffectedSession
+	Notified            []AffectedSession
 }
 
 // Validate checks report invariants.

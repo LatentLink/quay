@@ -29,12 +29,14 @@ type HTTPConfig struct {
 	Version string
 	Build   string
 	Clock   func() time.Time
-	// Timeout bounds each HTTP request (zero uses DefaultHTTPTimeout; negative
-	// is invalid). It is configurable local policy, not a DICE threshold.
+	// Timeout bounds connection establishment and response-header wait for each
+	// HTTP request (zero uses DefaultHTTPTimeout; negative is invalid). It does
+	// not cap total stream/body duration; callers bound total generation with
+	// context deadlines/runtime/binding deadlines. Configurable local policy.
 	Timeout time.Duration
 }
 
-// DefaultHTTPTimeout bounds reference HTTP protocol requests when unset.
+// DefaultHTTPTimeout bounds connect/response-header wait when unset.
 const DefaultHTTPTimeout = 30 * time.Second
 
 // HTTPProtocol is a thin loopback-only HTTP bridge to an upstream llama.cpp
@@ -77,17 +79,18 @@ func NewHTTPProtocol(cfg HTTPConfig) (*HTTPProtocol, error) {
 		build = "quay-llamacpp"
 	}
 	transport := &http.Transport{
-		Proxy:             nil,
-		DisableKeepAlives: true,
-		ForceAttemptHTTP2: false,
-		DialContext:       (&net.Dialer{Timeout: timeout}).DialContext,
+		Proxy:                 nil,
+		DisableKeepAlives:     true,
+		ForceAttemptHTTP2:     false,
+		DialContext:           (&net.Dialer{Timeout: timeout}).DialContext,
+		ResponseHeaderTimeout: timeout,
 	}
 	return &HTTPProtocol{
 		baseURL: baseURL,
 		model:   cfg.Model,
 		client: &http.Client{
 			Transport: transport,
-			Timeout:   timeout,
+			// No client-wide Timeout: it would cap total SSE stream duration.
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

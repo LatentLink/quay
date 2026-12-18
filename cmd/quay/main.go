@@ -83,12 +83,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "quay: invalid -profile %q\n", *profile)
 			return 2
 		}
-		engineAdapter := mock.New(mock.WithProfile(access), mock.WithEnvironment("cmd-quay"))
+		engineAdapter := mock.New(
+			mock.WithProfile(access), mock.WithEnvironment("cmd-quay"),
+			mock.WithModelIdentity(engine.ModelID(strings.TrimSpace(*modelID)), strings.TrimSpace(*modelVersion), strings.TrimSpace(*modelHash)),
+		)
 		adapter = engineAdapter
 		descriptor = engineAdapter.Descriptor()
-		if strings.TrimSpace(*modelID) != "quay-mock" && strings.TrimSpace(*modelID) != "" {
-			descriptor.ID = engine.ModelID(strings.TrimSpace(*modelID))
-		}
 	case "llamacpp-http":
 		if strings.TrimSpace(*baseURL) == "" {
 			fmt.Fprintln(stderr, "quay: -base-url is required for llamacpp-http")

@@ -84,7 +84,11 @@ func (a *Adapter) Emit(ctx context.Context, event contract.EventEnvelope) error 
 // northbound queue; an external controller/component supplies the drained
 // message and target session.
 func (a *Adapter) ApplyControl(ctx context.Context, session runtime.SessionRef, message contract.ControlMessage) (runtime.ControlResult, error) {
-	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	ref, err := a.validateSessionRef(session)
+	if err != nil {
+		return runtime.ControlResult{}, err
+	}
+	target, err := a.host.OpenSession(ctx, ref)
 	if err != nil {
 		return runtime.ControlResult{}, a.mapEngineError("control", "CONTROL_ERROR", err)
 	}
@@ -108,25 +112,22 @@ func (a *Adapter) ApplyControl(ctx context.Context, session runtime.SessionRef, 
 func (a *Adapter) ApplyContainment(ctx context.Context, session runtime.SessionRef, request contract.ContainmentRequest) error {
 	provenance := engine.Provenance{Source: request.Provenance.Source, Version: request.Provenance.Version}
 	sessionID := strings.TrimSpace(string(session.SessionID))
-	targetScope := strings.TrimSpace(session.Scope)
-	if targetScope == "" {
-		targetScope = a.sessionScope
+	ref, err := a.validateSessionRef(session)
+	if err != nil {
+		return err
 	}
-	if requestedScope := strings.TrimSpace(request.Scope); requestedScope != "" {
-		if requestedScope != a.sessionScope || targetScope != requestedScope {
-			return a.newError(contract.ErrorCategoryMalformedInput, "CONTAINMENT_SCOPE_MISMATCH",
-				fmt.Sprintf("containment scope %q does not match adapter/target scope %q", requestedScope, a.sessionScope),
-				"containment", false, nil)
-		}
-		targetScope = requestedScope
+	if requestedScope := strings.TrimSpace(request.Scope); requestedScope != "" && requestedScope != a.sessionScope {
+		return a.newError(contract.ErrorCategoryMalformedInput, "CONTAINMENT_SCOPE_MISMATCH",
+			fmt.Sprintf("containment scope %q does not match adapter scope %q", requestedScope, a.sessionScope),
+			"containment", false, nil)
 	}
 	if sessionID == "" {
-		if err := a.host.ContainScope(ctx, targetScope, request.Reason, provenance); err != nil {
+		if err := a.host.ContainScope(ctx, a.sessionScope, request.Reason, provenance); err != nil {
 			return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 		}
 		return nil
 	}
-	target, err := a.host.OpenSession(ctx, runtime.SessionRef{SessionID: engine.SessionID(sessionID), Scope: targetScope})
+	target, err := a.host.OpenSession(ctx, ref)
 	if err != nil {
 		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 	}
@@ -166,7 +167,11 @@ func (a *Adapter) ReleaseContainment(ctx context.Context, request contract.Conta
 
 // ApplyFallback maps a Linkport FallbackRequest onto runtime fallback mode.
 func (a *Adapter) ApplyFallback(ctx context.Context, session runtime.SessionRef, request contract.FallbackRequest) error {
-	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	ref, err := a.validateSessionRef(session)
+	if err != nil {
+		return err
+	}
+	target, err := a.host.OpenSession(ctx, ref)
 	if err != nil {
 		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 	}
@@ -179,7 +184,11 @@ func (a *Adapter) ApplyFallback(ctx context.Context, session runtime.SessionRef,
 // ApplyFailureSignal records an externally supplied failure signal in the
 // runtime session timeline without inferring containment policy.
 func (a *Adapter) ApplyFailureSignal(ctx context.Context, session runtime.SessionRef, signal contract.FailureSignal) error {
-	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	ref, err := a.validateSessionRef(session)
+	if err != nil {
+		return err
+	}
+	target, err := a.host.OpenSession(ctx, ref)
 	if err != nil {
 		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 	}
@@ -195,17 +204,20 @@ func (a *Adapter) ApplyFailureSignal(ctx context.Context, session runtime.Sessio
 	return nil
 }
 
-func (a *Adapter) resolveSessionRef(session runtime.SessionRef) runtime.SessionRef {
-	if session.SessionID == "" {
-		session.SessionID = a.memoryRef.SessionID
+// validateSessionRef resolves defaults and rejects cross-agent scopes: one
+// binding owns exactly one configured agent scope.
+func (a *Adapter) validateSessionRef(session runtime.SessionRef) (runtime.SessionRef, error) {
+	scope := strings.TrimSpace(session.Scope)
+	if scope != "" && scope != a.sessionScope {
+		return runtime.SessionRef{}, a.newError(contract.ErrorCategoryMalformedInput, "SESSION_SCOPE_MISMATCH",
+			fmt.Sprintf("session scope %q does not match adapter scope %q", scope, a.sessionScope),
+			"session", false, nil)
 	}
-	// Containment/control targets default to the adapter's configured agent
-	// scope, not only the endpoint memory session, so all sessions belonging to
-	// the agent are covered.
-	if session.Scope == "" {
-		session.Scope = a.sessionScope
+	sessionID := strings.TrimSpace(string(session.SessionID))
+	if sessionID == "" {
+		sessionID = string(a.memoryRef.SessionID)
 	}
-	return session
+	return runtime.SessionRef{SessionID: engine.SessionID(sessionID), Scope: a.sessionScope}, nil
 }
 
 func mapControlKind(kind string) runtime.ControlKind {

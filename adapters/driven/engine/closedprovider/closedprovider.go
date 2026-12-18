@@ -304,7 +304,7 @@ func (a *Adapter) Load(ctx context.Context, request engine.LoadRequest) (engine.
 	}
 	report, err := a.resourceReport(ctx)
 	if err != nil {
-		return engine.LoadResult{}, engine.MapError("load", err)
+		return engine.LoadResult{}, mapClientError("load", err)
 	}
 	a.mu.Lock()
 	if a.closed {

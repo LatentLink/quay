@@ -318,6 +318,33 @@ func (h *Host) sessionsForModel(modelID engine.ModelID) []AffectedSession {
 	return affected
 }
 
+func (h *Host) allSessionsForModel(modelID engine.ModelID) []AffectedSession {
+	h.sessionsMu.Lock()
+	sessions := make([]*Session, 0, len(h.sessions))
+	for _, session := range h.sessions {
+		sessions = append(sessions, session)
+	}
+	h.sessionsMu.Unlock()
+	affected := make([]AffectedSession, 0, len(sessions))
+	for _, session := range sessions {
+		if !session.usesModel(modelID) {
+			continue
+		}
+		state, _ := session.containmentStatus()
+		affected = append(affected, AffectedSession{
+			SessionID: session.ref.SessionID, Scope: session.ref.Scope,
+			ActiveRequests: session.activeCount(), ContainmentState: string(state),
+		})
+	}
+	slices.SortFunc(affected, func(a, b AffectedSession) int {
+		if a.Scope != b.Scope {
+			return strings.Compare(a.Scope, b.Scope)
+		}
+		return strings.Compare(string(a.SessionID), string(b.SessionID))
+	})
+	return affected
+}
+
 // Recover performs one policy-checked local recovery action with per-agent
 // blast-radius accounting. RestartModel is denied when the configured
 // blast-radius policy does not permit the affected session set.
@@ -387,16 +414,25 @@ func (h *Host) Recover(ctx context.Context, request RecoveryRequest) (RecoveryRe
 				engine.WithDetail("policy_blast_radius", string(report.PolicyBlastRadius)),
 				engine.WithDetail("required_blast_radius", string(report.RequiredBlastRadius)))
 		}
-		// Deterministically drain/cancel in-flight affected work and notify
-		// affected sessions before restart so model reload cannot race them.
+		// Deterministically drain/cancel in-flight affected work and notify all
+		// sessions bound to the model (including idle bound sessions whose
+		// binding handle becomes stale) before restart.
+		affectedSet := make(map[string]bool, len(decision.Affected))
 		for _, affected := range decision.Affected {
-			session, ok := h.existingSessionByKey(sessionKey{scope: affected.Scope, id: affected.SessionID})
+			affectedSet[affected.Scope+"/"+string(affected.SessionID)] = true
+		}
+		for _, affected := range h.allSessionsForModel(id) {
+			key := affected.Scope + "/" + string(affected.SessionID)
 			drained := false
-			if ok && session.activeCount() > 0 {
-				_ = session.cancelActive(ctx)
-				drained = true
-				report.Drained = append(report.Drained, affected)
+			if affectedSet[key] {
+				session, ok := h.existingSessionByKey(sessionKey{scope: affected.Scope, id: affected.SessionID})
+				if ok && session.activeCount() > 0 {
+					_ = session.cancelActive(ctx)
+					drained = true
+					report.Drained = append(report.Drained, affected)
+				}
 			}
+			report.Notified = append(report.Notified, affected)
 			h.emit(TelemetryEvent{
 				EventType: "availability_event", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
 				SessionID: affected.SessionID,
@@ -404,6 +440,7 @@ func (h *Host) Recover(ctx context.Context, request RecoveryRequest) (RecoveryRe
 					"action": "recovery_affected", "model_id": string(id), "handle": string(handle),
 					"scope": affected.Scope, "active_requests": affected.ActiveRequests,
 					"containment_state": affected.ContainmentState, "drained": drained,
+					"stale_handle": !affectedSet[key],
 				},
 			})
 		}

@@ -67,6 +67,27 @@ func TestH3TrustScopedIsolationSkewRefusalAndCredentialRecovery(t *testing.T) {
 	if err := sessionB.Recover(t.Context(), "recover", prov); err != nil {
 		t.Fatalf("Recover(unrelated scope) = %v", err)
 	}
+	// Host-wide revocation cannot be masked by a scoped credential_status valid.
+	if err := host.ApplyTrustSignal(runtime.TrustSignal{
+		Kind: runtime.TrustSignalRevocation, Ref: "revocation://host", Provenance: prov,
+	}); err != nil {
+		t.Fatalf("ApplyTrustSignal(host revocation) = %v", err)
+	}
+	if err := host.ApplyTrustSignalForScope("agent-b", runtime.TrustSignal{
+		Kind: runtime.TrustSignalCredentialStatus, Value: "valid", Ref: "credential://b", Provenance: prov,
+	}); err != nil {
+		t.Fatalf("ApplyTrustSignalForScope(valid) = %v", err)
+	}
+	evidenceB, _ = host.TrustEvidenceForScope("agent-b")
+	if evidenceB.CredentialStatus != "revoked" {
+		t.Fatalf("scoped valid masked host-wide revocation: %+v", evidenceB)
+	}
+	if err := sessionB.Contain(t.Context(), "contain", prov); err != nil {
+		t.Fatalf("Contain(b) = %v", err)
+	}
+	if err := sessionB.Recover(t.Context(), "recover blocked", prov); err == nil {
+		t.Fatal("Recover succeeded while host-wide revocation active")
+	}
 
 	// Boundary-level skew re-anchor clears a previously future-wedged axis.
 	boundary := security.NewTrustBoundary(security.TrustEvidence{})
@@ -144,8 +165,8 @@ func TestH3SessionLifecycleCloseEvictQuotasAndSnapshotContinuity(t *testing.T) {
 		t.Fatalf("SessionCount after close = %d", host.SessionCount())
 	}
 	for _, usage := range host.CapacityReport().Sessions {
-		if usage.SessionID == ref.SessionID && usage.Scope == ref.Scope && usage.Active == 0 && usage.Started == 0 {
-			continue
+		if usage.SessionID == ref.SessionID && usage.Scope == ref.Scope {
+			t.Fatalf("close did not reset session accounting: %+v", usage)
 		}
 	}
 	reopened, err := host.OpenSession(t.Context(), ref)
@@ -254,6 +275,9 @@ func TestH3RecoveryBlastRadiusRecentWindowAutoDrainAndCooldown(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("blocking Generate never started")
 	}
+	if err := host.WipeScope(t.Context(), "agent", "wipe active", engine.Provenance{Source: "controller"}); err == nil {
+		t.Fatal("WipeScope wiped a session with active work")
+	}
 	report, err := host.Recover(t.Context(), runtime.RecoveryRequest{
 		Action: runtime.RecoveryActionRestartModel, ModelID: descriptor.ID,
 		Session: runtime.SessionRef{SessionID: "a", Scope: "agent"}, Reason: "drain test",
@@ -290,11 +314,135 @@ func TestH3RecoveryBlastRadiusRecentWindowAutoDrainAndCooldown(t *testing.T) {
 	if err := sessionB.BindModel(descriptor.ID); err != nil {
 		t.Fatalf("BindModel(b) = %v", err)
 	}
-	if _, err := host.Recover(t.Context(), runtime.RecoveryRequest{
+	second, err := host.Recover(t.Context(), runtime.RecoveryRequest{
 		Action: runtime.RecoveryActionRestartModel, ModelID: descriptor.ID,
 		Session: runtime.SessionRef{SessionID: "b", Scope: "agent-b"}, Reason: "recent check",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("Recover(recent) = %v", err)
+	}
+	notifiedIdle := false
+	for _, notified := range second.Notified {
+		if notified.SessionID == "a" && notified.Scope == "agent" {
+			notifiedIdle = true
+		}
+	}
+	if !notifiedIdle {
+		t.Fatalf("idle bound session not notified of stale handle: %+v", second.Notified)
+	}
+	staleEvent := false
+	for _, event := range host.Telemetry().Events(runtime.TelemetryFilter{EventType: "availability_event"}) {
+		if event.Payload["action"] == "recovery_affected" && event.Payload["stale_handle"] == true {
+			staleEvent = true
+		}
+	}
+	if !staleEvent {
+		t.Fatal("missing stale_handle recovery_affected notification for idle bound session")
+	}
+}
+
+func TestH5LifecycleEvictionDefaultsScopeQuarantineAndSnapshots(t *testing.T) {
+	now := fixedTime
+	clock := func() time.Time { return now }
+	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(clock), mock.WithEnvironment("test-env"))
+	descriptor := base.Descriptor()
+	config := testConfig()
+	config.MaxSessions = 1
+	config.SessionIdleTTL = time.Hour
+	config.MaxEvictedSnapshots = 2
+	host, err := runtime.NewHost(runtime.WithConfig(config), runtime.WithClock(clock))
+	if err != nil {
+		t.Fatalf("NewHost() = %v", err)
+	}
+	if err := host.RegisterModel(t.Context(), base, descriptor); err != nil {
+		t.Fatalf("RegisterModel() = %v", err)
+	}
+	loaded, err := host.LoadModel(t.Context(), descriptor.ID)
+	if err != nil {
+		t.Fatalf("LoadModel() = %v", err)
+	}
+	if err := host.WarmUpModel(t.Context(), loaded.Handle); err != nil {
+		t.Fatalf("WarmUpModel() = %v", err)
+	}
+	s1, _ := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "s1", Scope: "agent-a"})
+	if err := s1.AppendContext(t.Context(), runtime.ContextEntry{
+		Role: "user", Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "keep-s1"}},
+		Provenance: engine.Provenance{Source: "test"}, ObservedAt: fixedTime,
+	}); err != nil {
+		t.Fatalf("AppendContext(s1) = %v", err)
+	}
+	// Cross-scope session opening at global capacity must not evict another
+	// scope's state.
+	if _, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "s2", Scope: "agent-b"}); !engine.HasCode(err, engine.CodeCapacity) {
+		t.Fatalf("OpenSession(cross-scope at capacity) = %v, want capacity", err)
+	}
+	if host.SessionCount() != 1 || len(s1.ContextEntries()) != 1 {
+		t.Fatalf("cross-scope capacity attempt evicted existing session: count=%d entries=%d", host.SessionCount(), len(s1.ContextEntries()))
+	}
+	// Same-scope opening at capacity evicts idempotently with a retained snapshot.
+	s2, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "s2", Scope: "agent-a"})
+	if err != nil {
+		t.Fatalf("OpenSession(s2 eviction) = %v", err)
+	}
+	if host.SessionCount() != 1 {
+		t.Fatalf("SessionCount = %d, want 1", host.SessionCount())
+	}
+	// Existing session lookup at capacity must not evict or fail.
+	if existing, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "s2", Scope: "agent-a"}); err != nil || existing != s2 {
+		t.Fatalf("OpenSession(existing at capacity) = %v, %v", existing, err)
+	}
+	if host.SessionCount() != 1 {
+		t.Fatalf("existing-session lookup changed session count: %d", host.SessionCount())
+	}
+	snapshot, ok := host.TakeEvictedSnapshot(runtime.SessionRef{SessionID: "s1", Scope: "agent-a"})
+	if !ok || len(snapshot.Context) != 1 || snapshot.Context[0].Parts[0].Text != "keep-s1" {
+		t.Fatalf("TakeEvictedSnapshot() = %+v, %t", snapshot, ok)
+	}
+	// Restore the evicted session from the retained snapshot.
+	restored, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "s1", Scope: "agent-a"})
+	if err != nil {
+		t.Fatalf("OpenSession(restore) = %v", err)
+	}
+	if err := restored.Rollback(t.Context(), snapshot); err != nil {
+		t.Fatalf("Rollback(evicted snapshot) = %v", err)
+	}
+	if entries := restored.ContextEntries(); len(entries) != 1 || entries[0].Parts[0].Text != "keep-s1" {
+		t.Fatalf("restored context = %+v", entries)
+	}
+
+	// Auto TTL eviction is disabled by default (0 = disabled).
+	defaultHost, err := runtime.NewHost(runtime.WithConfig(runtime.DefaultConfig()), runtime.WithClock(clock))
+	if err != nil {
+		t.Fatalf("NewHost(default) = %v", err)
+	}
+	ds, _ := defaultHost.OpenSession(t.Context(), runtime.SessionRef{SessionID: "default", Scope: "agent"})
+	now = now.Add(10 * time.Hour)
+	if evicted := defaultHost.EvictIdleSessions(t.Context()); len(evicted) != 0 {
+		t.Fatalf("default TTL evicted sessions: %+v", evicted)
+	}
+	if _, err := defaultHost.OpenSession(t.Context(), runtime.SessionRef{SessionID: "default", Scope: "agent"}); err != nil {
+		t.Fatalf("OpenSession(default) = %v", err)
+	}
+	if host.SessionCount() == 0 || ds == nil {
+		t.Fatal("default host session unexpectedly missing")
+	}
+	// Quarantined sessions are never auto-evicted.
+	qHost, err := runtime.NewHost(runtime.WithConfig(func() runtime.Config {
+		c := testConfig()
+		c.MaxSessions = 4
+		c.SessionIdleTTL = time.Nanosecond
+		return c
+	}()), runtime.WithClock(clock))
+	if err != nil {
+		t.Fatalf("NewHost(q) = %v", err)
+	}
+	qs, _ := qHost.OpenSession(t.Context(), runtime.SessionRef{SessionID: "q", Scope: "agent"})
+	if err := qs.QuarantineSession(t.Context(), "quarantine", engine.Provenance{Source: "controller"}); err != nil {
+		t.Fatalf("QuarantineSession() = %v", err)
+	}
+	now = now.Add(time.Hour)
+	if evicted := qHost.EvictIdleSessions(t.Context()); len(evicted) != 0 {
+		t.Fatalf("quarantined session auto-evicted: %+v", evicted)
 	}
 }
 
@@ -341,6 +489,22 @@ func TestH3TelemetryReservationsEvictionCounterAndNoResourceChurn(t *testing.T) 
 	}
 	if hub.Evicted() == 0 {
 		t.Fatal("eviction counter did not increment")
+	}
+	controlHub := telemetry.NewHub(fixedClock, "runtime-utc", 2, nil)
+	for _, eventType := range []string{"control_event", "availability_event"} {
+		if _, err := controlHub.Record(telemetry.Event{EventType: eventType, Visibility: telemetry.VisibilityEvaluator}); err != nil {
+			t.Fatalf("Record(%s) = %v", eventType, err)
+		}
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := controlHub.Record(telemetry.Event{EventType: "scheduler_admission", Visibility: telemetry.VisibilityEvaluator}); err != nil {
+			t.Fatalf("Record(noisy) = %v", err)
+		}
+	}
+	for _, event := range controlHub.Events(telemetry.Filter{}) {
+		if event.EventType != "control_event" && event.EventType != "availability_event" {
+			t.Fatalf("control/availability evidence evicted: %+v", controlHub.Events(telemetry.Filter{}))
+		}
 	}
 
 	host, _, handle := newM4Host(t, engine.ProfileOpenDeep)

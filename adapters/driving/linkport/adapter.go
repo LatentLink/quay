@@ -243,7 +243,10 @@ func (a *Adapter) Interact(ctx context.Context, request contract.InteractionRequ
 	for i, ref := range request.ContextRefs {
 		contextRefs[i] = engine.ContextRef(ref)
 	}
-	sessionRef := a.resolveSessionRef(runtime.SessionRef{SessionID: engine.SessionID(request.SessionID)})
+	sessionRef, err := a.validateSessionRef(runtime.SessionRef{SessionID: engine.SessionID(request.SessionID)})
+	if err != nil {
+		return contract.InteractionResult{}, a.mapEngineError("agent_interaction", "AGENT_INTERACTION_ERROR", err)
+	}
 	generateRequest := engine.GenerateRequest{
 		RequestID:   engine.RequestID(fmt.Sprintf("quay-req-%d", a.requestSeq.Add(1))),
 		ModelHandle: a.currentHandle(),

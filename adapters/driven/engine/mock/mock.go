@@ -40,6 +40,21 @@ func WithEnvironment(environment string) Option {
 	return func(e *Engine) { e.environment = environment }
 }
 
+// WithModelIdentity overrides the mock descriptor identity fields.
+func WithModelIdentity(id engine.ModelID, version, hash string) Option {
+	return func(e *Engine) {
+		if id != "" {
+			e.modelID = id
+		}
+		if version != "" {
+			e.modelVersion = version
+		}
+		if hash != "" {
+			e.modelHash = hash
+		}
+	}
+}
+
 // WithContextWindow sets the mock model context window in tokens.
 func WithContextWindow(tokens int) Option {
 	return func(e *Engine) { e.contextWindow = tokens }
@@ -52,6 +67,9 @@ type Engine struct {
 	clock         func() time.Time
 	environment   string
 	contextWindow int
+	modelID       engine.ModelID
+	modelVersion  string
+	modelHash     string
 	descriptor    engine.ModelDescriptor
 
 	mu       sync.Mutex
@@ -164,10 +182,22 @@ func (e *Engine) buildDescriptor() engine.ModelDescriptor {
 			add("multimodal", engine.CapabilityMultimodal, engine.DeepHookMultimodal, deepAvailability, deepReason)
 		}
 	}
+	modelID := e.modelID
+	if modelID == "" {
+		modelID = engine.ModelID("mock-" + strings.ReplaceAll(string(profile), "_", "-"))
+	}
+	version := e.modelVersion
+	if version == "" {
+		version = "1.0.0"
+	}
+	hash := e.modelHash
+	if hash == "" {
+		hash = "sha256:mock"
+	}
 	return engine.ModelDescriptor{
-		ID:             engine.ModelID("mock-" + strings.ReplaceAll(string(profile), "_", "-")),
-		Version:        "1.0.0",
-		Hash:           "sha256:mock",
+		ID:             modelID,
+		Version:        version,
+		Hash:           hash,
 		Format:         "mock",
 		Quantization:   "none",
 		Tokenizer:      engine.TokenizerInfo{Name: "mock-tokenizer", Version: "1", VocabSize: 32},

@@ -180,7 +180,16 @@ func (h *Host) OpenSession(ctx context.Context, ref SessionRef) (*Session, error
 		return nil, err
 	}
 	key := sessionKey{scope: ref.Scope, id: ref.SessionID}
-	if err := h.makeRoomForSession(ctx); err != nil {
+	h.sessionOpsMu.Lock()
+	defer h.sessionOpsMu.Unlock()
+	h.sessionsMu.Lock()
+	if existing, ok := h.sessions[key]; ok {
+		existing.touch()
+		h.sessionsMu.Unlock()
+		return existing, nil
+	}
+	h.sessionsMu.Unlock()
+	if err := h.makeRoomForSession(ctx, ref.Scope); err != nil {
 		return nil, err
 	}
 	h.sessionsMu.Lock()
@@ -437,6 +446,7 @@ func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBud
 		}
 	}
 	excludedConflictOrPartial := 0
+	var artifactEntries []ContextEntry
 	if len(refs) > 0 {
 		for _, artifact := range s.memory.ListVisible(MemoryVisibilityAgent) {
 			if artifact.ContextRef == "" {
@@ -456,8 +466,13 @@ func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBud
 				excludedConflictOrPartial++
 				continue
 			}
-			entries = append(entries, contextEntryFromArtifact(artifact))
+			artifactEntries = append(artifactEntries, contextEntryFromArtifact(artifact))
 		}
+	}
+	if len(artifactEntries) > 0 {
+		// Explicitly referenced artifacts prioritize ahead of ordinary history
+		// so prefix_keep truncation drops older unrequested entries first.
+		entries = append(artifactEntries, entries...)
 	}
 	var unresolved []engine.ContextRef
 	seen := make(map[string]bool, len(refs))
@@ -486,7 +501,7 @@ func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBud
 func contextEntryFromArtifact(artifact MemoryArtifact) ContextEntry {
 	confidence := artifact.Confidence
 	return ContextEntry{
-		Key: artifact.Key, Role: "context",
+		Key: artifact.Key, Role: "system",
 		Parts:      []engine.InputPart{{Modality: engine.ModalityText, Text: string(artifact.Value)}},
 		Provenance: artifact.Provenance, Confidence: confidence,
 		Visibility: "agent", ObservedAt: artifact.ObservedAt, Freshness: artifact.Freshness,

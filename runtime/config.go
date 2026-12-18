@@ -37,6 +37,7 @@ type Config struct {
 	KVCheckpointMaxBytes int
 	MaxContextBytes      int
 	MaxArtifactBytes     int
+	MaxEvictedSnapshots  int
 
 	// Admission/scheduling policy (host-local; configurable, not DICE
 	// notional thresholds).
@@ -63,10 +64,11 @@ func DefaultConfig() Config {
 		ContainmentMaxEvents:  containment.DefaultMaxEvents,
 		TrustMaxClockSkew:     5 * time.Minute,
 		MaxSessions:           128,
-		SessionIdleTTL:        30 * time.Minute,
+		SessionIdleTTL:        0, // auto TTL eviction disabled by default (explicit policy opt-in)
 		KVCheckpointMaxBytes:  16 << 20,
 		MaxContextBytes:       4 << 20,
 		MaxArtifactBytes:      4 << 20,
+		MaxEvictedSnapshots:   64,
 		MaxQueuedRequests:     DefaultMaxQueuedRequests,
 		Recovery:              recovery.DefaultPolicy(),
 	}
@@ -107,9 +109,6 @@ func normalizeConfig(c Config) Config {
 	if c.MaxSessions == 0 {
 		c.MaxSessions = defaults.MaxSessions
 	}
-	if c.SessionIdleTTL == 0 {
-		c.SessionIdleTTL = defaults.SessionIdleTTL
-	}
 	if c.KVCheckpointMaxBytes == 0 {
 		c.KVCheckpointMaxBytes = defaults.KVCheckpointMaxBytes
 	}
@@ -118,6 +117,9 @@ func normalizeConfig(c Config) Config {
 	}
 	if c.MaxArtifactBytes == 0 {
 		c.MaxArtifactBytes = defaults.MaxArtifactBytes
+	}
+	if c.MaxEvictedSnapshots == 0 {
+		c.MaxEvictedSnapshots = defaults.MaxEvictedSnapshots
 	}
 	if c.MaxConcurrentRequests == 0 {
 		c.MaxConcurrentRequests = c.ParallelSlots
@@ -192,6 +194,9 @@ func (c Config) Validate() error {
 	if c.MaxArtifactBytes < 0 {
 		return invalid("config.validate", "max_artifact_bytes", "must be non-negative")
 	}
+	if c.MaxEvictedSnapshots < 0 {
+		return invalid("config.validate", "max_evicted_snapshots", "must be non-negative")
+	}
 	if c.MaxConcurrentRequests <= 0 {
 		return invalid("config.validate", "max_concurrent_requests", "must be positive")
 	}
@@ -262,6 +267,7 @@ type EffectiveConfig struct {
 	KVCheckpointMaxBytes    int
 	MaxContextBytes         int
 	MaxArtifactBytes        int
+	MaxEvictedSnapshots     int
 	MaxConcurrentRequests   int
 	MaxQueuedRequests       int
 	PerSessionMaxConcurrent int
@@ -307,6 +313,7 @@ func (c Config) Effective() (EffectiveConfig, error) {
 		KVCheckpointMaxBytes:    normalized.KVCheckpointMaxBytes,
 		MaxContextBytes:         normalized.MaxContextBytes,
 		MaxArtifactBytes:        normalized.MaxArtifactBytes,
+		MaxEvictedSnapshots:     normalized.MaxEvictedSnapshots,
 		MaxConcurrentRequests:   normalized.MaxConcurrentRequests,
 		MaxQueuedRequests:       normalized.MaxQueuedRequests,
 		PerSessionMaxConcurrent: normalized.PerSessionMaxConcurrent,

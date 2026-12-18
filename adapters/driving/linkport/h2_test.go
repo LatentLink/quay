@@ -233,3 +233,39 @@ func TestH4BindingOptionalContainmentProviderHooks(t *testing.T) {
 		t.Fatal("ReleaseContainment accepted cross-agent scope")
 	}
 }
+
+func TestH5BindingHelpersRejectForeignSessionScope(t *testing.T) {
+	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
+	descriptor := adapter.Descriptor()
+	host, handle := newHost(t, adapter, descriptor)
+	bound, err := binding.New(binding.Config{
+		Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, Source: "quay-test",
+		SessionScope: "agent-scope", MemorySessionID: "memory",
+	})
+	if err != nil {
+		t.Fatalf("New() = %v", err)
+	}
+	foreign := runtime.SessionRef{SessionID: "x", Scope: "other-agent"}
+	if err := bound.ApplyContainment(t.Context(), foreign, contract.ContainmentRequest{
+		RequestID: "foreign-contain", Reason: "wrong agent",
+	}); err == nil {
+		t.Fatal("ApplyContainment accepted foreign session scope")
+	}
+	if _, err := bound.ApplyControl(t.Context(), foreign, contract.ControlMessage{
+		MessageID: "foreign-control", Kind: "role_update",
+		Payload: map[string]any{"name": "scout", "definition": "observe"},
+	}); err == nil {
+		t.Fatal("ApplyControl accepted foreign session scope")
+	}
+	if err := bound.ApplyFallback(t.Context(), foreign, contract.FallbackRequest{RequestID: "f", Reason: "x"}); err == nil {
+		t.Fatal("ApplyFallback accepted foreign session scope")
+	}
+	if err := bound.ApplyFailureSignal(t.Context(), foreign, contract.FailureSignal{
+		SignalID: "s", SignalType: contract.SignalTypeCompromise, Message: "x",
+	}); err == nil {
+		t.Fatal("ApplyFailureSignal accepted foreign session scope")
+	}
+	if host.ScopeContained("other-agent") {
+		t.Fatal("foreign session scope was contained")
+	}
+}

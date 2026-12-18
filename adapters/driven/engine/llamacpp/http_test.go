@@ -306,3 +306,57 @@ func TestHTTPProtocolTimeoutBoundsHungServer(t *testing.T) {
 		t.Fatal("negative HTTP timeout accepted")
 	}
 }
+
+func TestHTTPProtocolStreamLongerThanHeaderTimeoutNotAborted(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, "data: {\"model\":\"llama-test\",\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		time.Sleep(60 * time.Millisecond)
+		_, _ = fmt.Fprint(w, "data: {\"model\":\"llama-test\",\"choices\":[{\"delta\":{\"content\":\"second\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":3}}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"model\":\"llama-test\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	protocol, err := llamacpp.NewHTTPProtocol(llamacpp.HTTPConfig{
+		BaseURL: server.URL, Model: "llama-test", Timeout: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPProtocol() = %v", err)
+	}
+	stream, err := protocol.Stream(t.Context(), "", llamacpp.CompletionRequest{
+		RequestID: "req-long-stream", SessionKey: "5:scope:s1",
+		Messages: []llamacpp.Message{{Role: "user", Content: "hello"}},
+	})
+	if err != nil {
+		t.Fatalf("Stream() = %v", err)
+	}
+	var sawFirst, sawSecond bool
+	for {
+		chunk, recvErr := stream.Recv()
+		if recvErr != nil {
+			break
+		}
+		if chunk.Text == "first" {
+			sawFirst = true
+		}
+		if chunk.Text == "second" {
+			sawSecond = true
+		}
+		if chunk.Done {
+			break
+		}
+	}
+	_ = stream.Close()
+	if !sawFirst || !sawSecond {
+		t.Fatalf("long stream aborted by header timeout: first=%t second=%t", sawFirst, sawSecond)
+	}
+}

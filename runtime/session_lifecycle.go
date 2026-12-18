@@ -37,7 +37,11 @@ func (s *Session) recentlyActive(window time.Duration, now time.Time) bool {
 // makeRoomForSession evicts expired/idle active sessions to honor configured
 // session capacity bounds before creating/opening a session. Explicit close and
 // snapshot/restore remain available for continuity.
-func (h *Host) makeRoomForSession(ctx context.Context) error {
+func (s *Session) dataQuarantined() bool {
+	return s.context.IsQuarantined() || s.memory.IsQuarantined() || s.host.kvStore.IsQuarantined(s.kvKey())
+}
+
+func (h *Host) makeRoomForSession(ctx context.Context, scope string) error {
 	if err := engine.ContextError(ctx, "open_session"); err != nil {
 		return err
 	}
@@ -51,7 +55,10 @@ func (h *Host) makeRoomForSession(ctx context.Context) error {
 	var expired, idle []*Session
 	ttl := h.config.SessionIdleTTL
 	for _, session := range sessions {
-		if session.activeCount() > 0 {
+		if session.ref.Scope != scope {
+			continue // never evict another agent/scope's sessions
+		}
+		if session.activeCount() > 0 || session.dataQuarantined() {
 			continue
 		}
 		state, _ := session.containmentStatus()
@@ -91,11 +98,20 @@ func (h *Host) makeRoomForSession(ctx context.Context) error {
 }
 
 func (h *Host) evictSession(ctx context.Context, session *Session) bool {
-	if session == nil || session.activeCount() > 0 {
+	if session == nil || session.activeCount() > 0 || session.dataQuarantined() {
+		return false
+	}
+	if _, contained := h.scopeContained(session.ref.Scope); contained {
 		return false
 	}
 	ref := session.Ref()
 	key := sessionKey{scope: ref.Scope, id: ref.SessionID}
+	// Preserve a bounded snapshot so automatic eviction is recoverable rather
+	// than silent state destruction.
+	snapshot, err := session.Snapshot(context.WithoutCancel(ctx))
+	if err != nil {
+		return false
+	}
 	h.sessionsMu.Lock()
 	current, ok := h.sessions[key]
 	if !ok || current != session {
@@ -103,15 +119,47 @@ func (h *Host) evictSession(ctx context.Context, session *Session) bool {
 		return false
 	}
 	delete(h.sessions, key)
+	if h.config.MaxEvictedSnapshots > 0 {
+		if h.evictedSnapshots == nil {
+			h.evictedSnapshots = make(map[sessionKey]SessionSnapshot)
+		}
+		for len(h.evictedOrder) >= h.config.MaxEvictedSnapshots && len(h.evictedOrder) > 0 {
+			oldest := h.evictedOrder[0]
+			h.evictedOrder = h.evictedOrder[1:]
+			delete(h.evictedSnapshots, oldest)
+		}
+		h.evictedSnapshots[key] = snapshot
+		h.evictedOrder = append(h.evictedOrder, key)
+	}
 	h.sessionsMu.Unlock()
 	_ = session.Wipe(context.WithoutCancel(ctx))
 	h.accountant.ResetSession(ref.SessionID, ref.Scope)
 	h.emit(TelemetryEvent{
 		EventType: "session_evicted", Severity: "info", Visibility: TelemetryVisibilityEvaluator,
 		SessionID: ref.SessionID,
-		Payload:   map[string]any{"scope": ref.Scope, "reason": "idle_or_capacity"},
+		Payload:   map[string]any{"scope": ref.Scope, "reason": "idle_or_capacity", "snapshot_retained": h.config.MaxEvictedSnapshots > 0},
 	})
 	return true
+}
+
+// TakeEvictedSnapshot returns and removes the most recent auto-eviction snapshot
+// for a session ref; callers can OpenSession and Rollback it for continuity.
+func (h *Host) TakeEvictedSnapshot(ref SessionRef) (SessionSnapshot, bool) {
+	key := sessionKey{scope: ref.Scope, id: ref.SessionID}
+	h.sessionsMu.Lock()
+	defer h.sessionsMu.Unlock()
+	snapshot, ok := h.evictedSnapshots[key]
+	if !ok {
+		return SessionSnapshot{}, false
+	}
+	delete(h.evictedSnapshots, key)
+	for i, ordered := range h.evictedOrder {
+		if ordered == key {
+			h.evictedOrder = slices.Delete(h.evictedOrder, i, i+1)
+			break
+		}
+	}
+	return snapshot, true
 }
 
 // CloseSession explicitly closes and cleans up one idle session's local state,
@@ -127,6 +175,8 @@ func (h *Host) CloseSession(ctx context.Context, ref SessionRef) error {
 	if err := h.closedError("close_session"); err != nil {
 		return err
 	}
+	h.sessionOpsMu.Lock()
+	defer h.sessionOpsMu.Unlock()
 	if session, ok := h.existingSessionByKey(sessionKey{scope: ref.Scope, id: ref.SessionID}); ok {
 		if session.activeCount() > 0 {
 			return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "close_session",
@@ -160,6 +210,8 @@ func (h *Host) EvictIdleSessions(ctx context.Context) []SessionRef {
 	if err := engine.ContextError(ctx, "evict_idle_sessions"); err != nil {
 		return nil
 	}
+	h.sessionOpsMu.Lock()
+	defer h.sessionOpsMu.Unlock()
 	now := h.now().UTC()
 	h.sessionsMu.Lock()
 	sessions := make([]*Session, 0, len(h.sessions))

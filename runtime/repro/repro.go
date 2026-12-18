@@ -43,6 +43,7 @@ type RuntimeConfig struct {
 	KVCheckpointMaxBytes      int
 	MaxContextBytes           int
 	MaxArtifactBytes          int
+	MaxEvictedSnapshots       int
 	MaxConcurrentRequests     int
 	MaxQueuedRequests         int
 	PerSessionMaxConcurrent   int
@@ -166,7 +167,7 @@ func (b Bundle) Validate() error {
 		return fmt.Errorf("repro: invalid prompt_cache_mode %q", b.Runtime.PromptCacheMode)
 	}
 	if b.Runtime.TrustMaxClockSkewNanos < 0 || b.Runtime.MaxSessions < 0 || b.Runtime.SessionIdleTTLNanos < 0 ||
-		b.Runtime.KVCheckpointMaxBytes < 0 || b.Runtime.MaxContextBytes < 0 || b.Runtime.MaxArtifactBytes < 0 ||
+		b.Runtime.KVCheckpointMaxBytes < 0 || b.Runtime.MaxContextBytes < 0 || b.Runtime.MaxArtifactBytes < 0 || b.Runtime.MaxEvictedSnapshots < 0 ||
 		b.Runtime.RecoveryRecentWindowNanos < 0 || b.Runtime.AutoRecoverCooldownNanos < 0 {
 		return errors.New("repro: runtime resource/lifecycle/trust bounds must be non-negative")
 	}
@@ -295,6 +296,7 @@ func Compare(expected, actual Bundle) AuditResult {
 	check("runtime.kv_checkpoint_max_bytes", expected.Runtime.KVCheckpointMaxBytes, actual.Runtime.KVCheckpointMaxBytes)
 	check("runtime.max_context_bytes", expected.Runtime.MaxContextBytes, actual.Runtime.MaxContextBytes)
 	check("runtime.max_artifact_bytes", expected.Runtime.MaxArtifactBytes, actual.Runtime.MaxArtifactBytes)
+	check("runtime.max_evicted_snapshots", expected.Runtime.MaxEvictedSnapshots, actual.Runtime.MaxEvictedSnapshots)
 	check("runtime.fixed_models", expected.Runtime.FixedModels, actual.Runtime.FixedModels)
 	check("runtime.hidden_learning", expected.Runtime.HiddenLearning, actual.Runtime.HiddenLearning)
 	check("runtime.egress_allowed", expected.Runtime.EgressAllowed, actual.Runtime.EgressAllowed)

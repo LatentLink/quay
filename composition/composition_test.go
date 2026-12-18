@@ -777,3 +777,21 @@ func TestBundleRevalidateProbesDetectsPostStartDrift(t *testing.T) {
 		t.Fatal("RevalidateProbes after shutdown succeeded")
 	}
 }
+
+func TestH5ConcurrentRevalidateProbes(t *testing.T) {
+	config := configFor(engine.ProfileOpenDeep)
+	bundle, err := composition.New(t.Context(), config)
+	if err != nil {
+		t.Fatalf("composition.New() = %v", err)
+	}
+	t.Cleanup(func() { _ = bundle.Shutdown(context.Background()) })
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() { errs <- bundle.RevalidateProbes(context.Background()) }()
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("RevalidateProbes(concurrent) = %v", err)
+		}
+	}
+}

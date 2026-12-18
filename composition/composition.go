@@ -25,11 +25,10 @@ type Bundle struct {
 	Manifest           contract.CapabilityManifest
 	ProfileDeclaration contract.ProfileDeclaration
 
-	mu            sync.Mutex
-	closed        bool
-	shutdownErr   error
-	ownsHost      bool
-	ownsModelLoad bool
+	mu          sync.Mutex
+	closed      bool
+	shutdownErr error
+	ownsHost    bool
 }
 
 // New constructs an embedded Quay runtime host, loads and warms the model,
@@ -175,7 +174,6 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 		Manifest:           manifest,
 		ProfileDeclaration: declaration,
 		ownsHost:           ownsHost,
-		ownsModelLoad:      loadedHere,
 	}
 	for i, service := range config.Services {
 		if _, err := bundle.RegisterService(ctx, service.Descriptor, service.Provider); err != nil {
@@ -214,7 +212,13 @@ func (b *Bundle) RevalidateProbes(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("composition: refresh binding handle before probe revalidation: %w", err)
 	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return errors.New("composition: bundle is shut down")
+	}
 	b.Handle = handle
+	b.mu.Unlock()
 	return verifyManifestProbes(ctx, b.Adapter, b.Manifest)
 }
 

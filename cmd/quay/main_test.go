@@ -54,3 +54,20 @@ func TestRunRejectsInvalidConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestRunMockModelIdentityFlags(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), []string{
+		"-engine", "mock", "-model-id", "custom-model", "-model-version", "9.9.9", "-model-hash", "sha256:custom",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run(identity) = %d stderr=%q", code, stderr.String())
+	}
+	var decoded summary
+	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	if decoded.ModelID != "custom-model" {
+		t.Fatalf("model id = %q, want custom-model", decoded.ModelID)
+	}
+}

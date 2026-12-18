@@ -243,13 +243,36 @@ func (h *Host) TrustEvidenceForScope(scope string) (TrustEvidence, bool) {
 	if scopedEvidence.IdentityRef != "" {
 		merged.IdentityRef = scopedEvidence.IdentityRef
 	}
-	if scopedEvidence.CredentialStatus != "" {
-		merged.CredentialStatus = scopedEvidence.CredentialStatus
-		if scopedEvidence.RevocationRef != nil {
-			merged.RevocationRef = new(*scopedEvidence.RevocationRef)
-		} else if merged.CredentialStatus != "revoked" {
-			merged.RevocationRef = nil
+	hostCred := hostEvidence.CredentialStatus
+	scopedCred := scopedEvidence.CredentialStatus
+	hostInvalid := hostCred != "" && hostCred != "valid"
+	scopedInvalid := scopedCred != "" && scopedCred != "valid"
+	switch {
+	case hostInvalid || scopedInvalid:
+		// Fail closed: host-wide invalid/revoked evidence cannot be masked by a
+		// scoped valid signal; revoked wins over other invalid states.
+		switch {
+		case hostCred == "revoked" || scopedCred == "revoked":
+			merged.CredentialStatus = "revoked"
+			if scopedCred == "revoked" && scopedEvidence.RevocationRef != nil {
+				merged.RevocationRef = new(*scopedEvidence.RevocationRef)
+			} else if hostEvidence.RevocationRef != nil {
+				merged.RevocationRef = new(*hostEvidence.RevocationRef)
+			}
+		case hostInvalid:
+			merged.CredentialStatus = hostCred
+			if hostEvidence.RevocationRef != nil {
+				merged.RevocationRef = new(*hostEvidence.RevocationRef)
+			}
+		default:
+			merged.CredentialStatus = scopedCred
+			if scopedEvidence.RevocationRef != nil {
+				merged.RevocationRef = new(*scopedEvidence.RevocationRef)
+			}
 		}
+	case scopedCred != "":
+		merged.CredentialStatus = scopedCred
+		merged.RevocationRef = nil
 	}
 	merged.Quarantined = hostEvidence.Quarantined || scopedEvidence.Quarantined
 	if scopedEvidence.AttestationRef != nil {
@@ -458,33 +481,14 @@ func (h *Host) controlCapabilities(ctx context.Context, modelID engine.ModelID, 
 // ControlHooks returns the effective runtime-local control hooks for a loaded
 // model handle. Steering is included only when the model profile allows deep
 // hooks and a live probe reports it effectively available.
-func (h *Host) ControlHooks(ctx context.Context, handle engine.ModelHandle) ([]string, error) {
+func (h *Host) ControlHooks(_ context.Context, handle engine.ModelHandle) ([]string, error) {
 	id, entry, ok := h.lookupHandle(handle)
 	if !ok {
 		return nil, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "control_hooks",
 			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
 	}
-	hooks := control.SupportedHooks(entry.descriptor)
-	result := make([]string, 0, len(hooks))
-	for _, hook := range hooks {
-		if hook != "steering" {
-			result = append(result, hook)
-		}
-	}
-	if entry.descriptor.Profile.AllowsDeepHooks() &&
-		(entry.status == ModelStatusReady || entry.status == ModelStatusDegraded) {
-		for _, capability := range entry.descriptor.Capabilities {
-			if capability.Kind != engine.CapabilitySteering || capability.HookKind != engine.DeepHookSteering ||
-				capability.Declared != engine.AvailabilityAvailable {
-				continue
-			}
-			if h.cachedSteeringAvailable(ctx, id, handle, capability.Name) {
-				result = append(result, "steering")
-			}
-			break
-		}
-	}
-	return result, nil
+	_ = id
+	return control.SupportedHooks(entry.descriptor), nil
 }
 
 func (h *Host) cachedSteeringAvailable(ctx context.Context, modelID engine.ModelID, handle engine.ModelHandle, capability string) bool {
@@ -655,9 +659,21 @@ func (h *Host) redactTemplateMessages(messages []engine.Message) ([]engine.Messa
 }
 
 func redactionDegradation(clamps []string) engine.DegradationRecord {
+	policy := "secret_redaction"
+	reason := "secret redaction mutated input/context before engine execution"
+	textMutation := false
+	for _, clamp := range clamps {
+		if clamp != "non_text_data_not_redacted" {
+			textMutation = true
+			break
+		}
+	}
+	if !textMutation {
+		policy = "non_text_redaction_boundary"
+		reason = "non-text input bytes are opaque and not string-redacted; avoid placing secrets in binary inputs"
+	}
 	return engine.DegradationRecord{
-		Policy: "secret_redaction", Clamps: slices.Clone(clamps),
-		Reason: "secret redaction mutated input/context before engine execution",
+		Policy: policy, Clamps: slices.Clone(clamps), Reason: reason,
 	}
 }
 
@@ -665,9 +681,10 @@ func (h *Host) emitRedactionDegradation(session *Session, path string, requestID
 	if len(clamps) == 0 {
 		return
 	}
+	degradation := redactionDegradation(clamps)
 	payload := map[string]any{
-		"path": path, "policy": "secret_redaction",
-		"clamps": slices.Clone(clamps), "reason": "secret redaction mutated input/context before engine execution",
+		"path": path, "policy": degradation.Policy,
+		"clamps": slices.Clone(clamps), "reason": degradation.Reason,
 	}
 	event := TelemetryEvent{
 		EventType: "redaction_degradation", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
@@ -1236,6 +1253,12 @@ func (s *Session) release(ctx context.Context, reason string, provenance engine.
 	if err := s.check(ctx, "containment_release"); err != nil {
 		return err
 	}
+	if forScope {
+		state := s.containment.State()
+		if state == containment.StateActive || state == containment.StateStopped || state == containment.StateFallback {
+			return nil
+		}
+	}
 	if !forScope {
 		if _, contained := s.host.scopeContained(s.ref.Scope); contained {
 			return engine.NewError(engine.ErrUnavailable, engine.CodeContained, "containment_release",
@@ -1263,6 +1286,15 @@ func (s *Session) ReleaseQuarantine(ctx context.Context, reason string, provenan
 func (s *Session) releaseQuarantine(ctx context.Context, reason string, provenance engine.Provenance, forScope bool) error {
 	if err := s.check(ctx, "containment_release_quarantine"); err != nil {
 		return err
+	}
+	if forScope {
+		state := s.containment.State()
+		if state == containment.StateStopped || state == containment.StateFallback {
+			return nil
+		}
+		if state == containment.StateActive && !s.dataQuarantined() {
+			return nil
+		}
 	}
 	if !forScope {
 		if _, contained := s.host.scopeContained(s.ref.Scope); contained {

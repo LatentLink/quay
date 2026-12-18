@@ -158,3 +158,47 @@ func TestH1RedactionMutationEmitsDegradationWithoutLeakingSecrets(t *testing.T) 
 		}
 	}
 }
+
+func TestH5NonTextOpaqueBoundaryDistinctFromSecretMutation(t *testing.T) {
+	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock),
+		mock.WithEnvironment("test-env"), mock.WithModalities(engine.ModalityText, engine.ModalityImage))
+	descriptor := adapter.Descriptor()
+	host, err := runtime.NewHost(runtime.WithConfig(testConfig()), runtime.WithClock(fixedClock))
+	if err != nil {
+		t.Fatalf("NewHost() = %v", err)
+	}
+	if err := host.RegisterModel(t.Context(), adapter, descriptor); err != nil {
+		t.Fatalf("RegisterModel() = %v", err)
+	}
+	loaded, err := host.LoadModel(t.Context(), descriptor.ID)
+	if err != nil {
+		t.Fatalf("LoadModel() = %v", err)
+	}
+	if err := host.WarmUpModel(t.Context(), loaded.Handle); err != nil {
+		t.Fatalf("WarmUpModel() = %v", err)
+	}
+	request := makeRequest(loaded.Handle, "non-text-opaque")
+	request.Input = engine.Input{Parts: []engine.InputPart{
+		{Modality: engine.ModalityImage, Name: "image", MIMEType: "image/png", Data: []byte{0x01, 0x02, 0x03}},
+	}}
+	result, err := host.Generate(t.Context(), request)
+	if err != nil {
+		t.Fatalf("Generate(non-text) = %v", err)
+	}
+	found := false
+	for _, record := range result.Stats.Degradation {
+		if record.Policy == "non_text_redaction_boundary" {
+			found = true
+		}
+		if record.Policy == "secret_redaction" {
+			t.Fatalf("non-text input without secret reported secret mutation: %+v", record)
+		}
+	}
+	if !found {
+		t.Fatalf("degradation = %+v, want non_text_redaction_boundary", result.Stats.Degradation)
+	}
+	events := host.Telemetry().Events(runtime.TelemetryFilter{EventType: "redaction_degradation"})
+	if len(events) == 0 || events[len(events)-1].Payload["policy"] != "non_text_redaction_boundary" {
+		t.Fatalf("redaction telemetry = %+v", events)
+	}
+}

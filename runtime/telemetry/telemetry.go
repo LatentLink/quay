@@ -214,7 +214,8 @@ func protectedEvent(eventType string) bool {
 	switch eventType {
 	case "containment_event", "scope_containment_event", "failure_signal",
 		"trust_signal", "trust_signal_refused", "trust_signal_reanchored",
-		"recovery_event", "context_diagnostics", "redaction_degradation",
+		"recovery_event", "availability_event", "control_event",
+		"context_diagnostics", "redaction_degradation",
 		"session_closed", "session_evicted":
 		return true
 	default:

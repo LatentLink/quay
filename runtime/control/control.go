@@ -617,22 +617,13 @@ func (s *State) Restore(snapshot Snapshot) error {
 // SupportedHooks reports the runtime-local control hooks available for a
 // model descriptor. Steering is additionally capability-gated on open/deep
 // profiles that declare it.
-func SupportedHooks(descriptor engine.ModelDescriptor) []string {
+func SupportedHooks(_ engine.ModelDescriptor) []string {
 	// Only hooks with an implemented runtime-local effect/record are declared:
 	// intervention has no actuation boundary yet and is intentionally omitted so
 	// manifests do not advertise it as applied.
 	hooks := []string{
 		"expectation", "invariance", "role", "control_target",
 		"fallback", "abort", "mission_context",
-	}
-	if descriptor.Profile.AllowsDeepHooks() {
-		for _, capability := range descriptor.Capabilities {
-			if capability.Kind == engine.CapabilitySteering && capability.HookKind == engine.DeepHookSteering &&
-				capability.Declared == engine.AvailabilityAvailable {
-				hooks = append(hooks, "steering")
-				break
-			}
-		}
 	}
 	return hooks
 }

@@ -67,6 +67,8 @@ func (h *Host) ContainScope(ctx context.Context, scope, reason string, provenanc
 	if err := h.closedError("contain_scope"); err != nil {
 		return err
 	}
+	h.sessionOpsMu.Lock()
+	defer h.sessionOpsMu.Unlock()
 	scope = strings.TrimSpace(scope)
 	if scope == "" {
 		return invalid("contain_scope", "scope", "must not be empty")
@@ -122,6 +124,8 @@ func (h *Host) releaseScope(ctx context.Context, scope, reason string, provenanc
 	if err := h.closedError(op); err != nil {
 		return err
 	}
+	h.sessionOpsMu.Lock()
+	defer h.sessionOpsMu.Unlock()
 	scope = strings.TrimSpace(scope)
 	if scope == "" {
 		return invalid(op, "scope", "must not be empty")
@@ -194,6 +198,8 @@ func (h *Host) WipeScope(ctx context.Context, scope, reason string, provenance e
 	if err := h.closedError("wipe_scope"); err != nil {
 		return err
 	}
+	h.sessionOpsMu.Lock()
+	defer h.sessionOpsMu.Unlock()
 	scope = strings.TrimSpace(scope)
 	if scope == "" {
 		return invalid("wipe_scope", "scope", "must not be empty")
@@ -206,6 +212,11 @@ func (h *Host) WipeScope(ctx context.Context, scope, reason string, provenance e
 	sessions := h.sessionsForScope(scope)
 	var errs []error
 	for _, session := range sessions {
+		if session.activeCount() > 0 {
+			errs = append(errs, engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "wipe_scope",
+				"scope contains a session with active requests", engine.WithDetail("session_id", string(session.ref.SessionID))))
+			continue
+		}
 		if err := session.Wipe(ctx); err != nil {
 			errs = append(errs, err)
 		}

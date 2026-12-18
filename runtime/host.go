@@ -62,9 +62,12 @@ type Host struct {
 	closed           bool
 	models           map[engine.ModelID]*modelEntry
 	handles          map[engine.ModelHandle]engine.ModelID
+	sessionOpsMu     sync.Mutex
 	sessionsMu       sync.Mutex
 	sessions         map[sessionKey]*Session
 	scopeContainment map[string]scopeContainment
+	evictedSnapshots map[sessionKey]SessionSnapshot
+	evictedOrder     []sessionKey
 	scheduler        *scheduler.Scheduler
 	accountant       *resources.Accountant
 }
@@ -78,6 +81,7 @@ func NewHost(opts ...Option) (*Host, error) {
 		handles:          make(map[engine.ModelHandle]engine.ModelID),
 		sessions:         make(map[sessionKey]*Session),
 		scopeContainment: make(map[string]scopeContainment),
+		evictedSnapshots: make(map[sessionKey]SessionSnapshot),
 		steeringCache:    make(map[string]bool),
 		autoRecoveryLast: make(map[engine.ModelID]time.Time),
 	}
