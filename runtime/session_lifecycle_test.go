@@ -30,7 +30,7 @@ func (a *followupBlockingAdapter) Cancel(ctx context.Context, _ engine.CancelReq
 	return ctx.Err()
 }
 
-func TestH6PerScopeSessionQuotaPreventsCrossScopeStarvation(t *testing.T) {
+func TestPerScopeSessionQuotaPreventsCrossScopeStarvation(t *testing.T) {
 	now := fixedTime
 	clock := func() time.Time { return now }
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(clock), mock.WithEnvironment("test-env"))
@@ -76,7 +76,7 @@ func TestH6PerScopeSessionQuotaPreventsCrossScopeStarvation(t *testing.T) {
 	}
 }
 
-func TestH6WipeScopeClearsEvictedSnapshots(t *testing.T) {
+func TestWipeScopeClearsEvictedSnapshots(t *testing.T) {
 	now := fixedTime.Add(time.Hour)
 	clock := func() time.Time { return now }
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(clock), mock.WithEnvironment("test-env"))
@@ -116,7 +116,7 @@ func TestH6WipeScopeClearsEvictedSnapshots(t *testing.T) {
 	}
 }
 
-func TestH6AdapterCancelTimeoutDoesNotStallContainment(t *testing.T) {
+func TestAdapterCancelTimeoutDoesNotStallContainment(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	adapter := &followupBlockingAdapter{Engine: base, started: make(chan struct{}, 1)}
 	config := testConfig()

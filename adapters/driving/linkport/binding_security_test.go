@@ -25,7 +25,7 @@ func (e *endpointExporter) Emit(_ context.Context, event contract.EventEnvelope)
 	return nil
 }
 
-func TestM4SecretRedactionTrustAndEventFanIn(t *testing.T) {
+func TestSecretRedactionTrustAndEventFanIn(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)
@@ -99,7 +99,7 @@ func TestM4SecretRedactionTrustAndEventFanIn(t *testing.T) {
 	requireStructured(t, err, contract.ErrorCategoryMalformedInput, "INVALID_EVENT")
 }
 
-func TestM4BindingErrorRedaction(t *testing.T) {
+func TestBindingErrorRedaction(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
 	descriptor := base.Descriptor()
 	scripted := &testkit.Engine{
@@ -125,7 +125,7 @@ func TestM4BindingErrorRedaction(t *testing.T) {
 	}
 }
 
-func TestM4BindingControlContainmentAndFallbackMapping(t *testing.T) {
+func TestBindingControlContainmentAndFallbackMapping(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)
@@ -201,7 +201,7 @@ func TestM4BindingControlContainmentAndFallbackMapping(t *testing.T) {
 	}
 }
 
-func TestM4BindingErrorDoesNotAppendRawEngineLog(t *testing.T) {
+func TestBindingErrorDoesNotAppendRawEngineLog(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
 	descriptor := base.Descriptor()
 	rawLog := "shared runner stderr: attribution unknown sk-super-secret"
@@ -237,7 +237,7 @@ func TestM4BindingErrorDoesNotAppendRawEngineLog(t *testing.T) {
 	}
 }
 
-func TestM4BindingNilFailureSignalMemoryRedactionControlAliasAndTrustClear(t *testing.T) {
+func TestBindingNilFailureSignalMemoryRedactionControlAliasAndTrustClear(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)

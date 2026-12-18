@@ -11,7 +11,7 @@ import (
 	"github.com/LatentLink/quay/runtime"
 )
 
-func TestH3SharedHostCompositionAndScopedTrustIsolation(t *testing.T) {
+func TestSharedHostCompositionAndScopedTrustIsolation(t *testing.T) {
 	base := configFor(engine.ProfileOpenDeep)
 	host, err := runtime.NewHost(runtime.WithConfig(base.Runtime), runtime.WithClock(fixedNow))
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 	"github.com/LatentLink/quay/testkit"
 )
 
-func TestH2BindingDefaultContainmentTargetsAgentScope(t *testing.T) {
+func TestBindingDefaultContainmentTargetsAgentScope(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)
@@ -91,7 +91,7 @@ func TestH2BindingDefaultContainmentTargetsAgentScope(t *testing.T) {
 	}
 }
 
-func TestH2BindingInteractUsesAtomicContextAssembly(t *testing.T) {
+func TestBindingInteractUsesAtomicContextAssembly(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)
@@ -141,7 +141,7 @@ func TestH2BindingInteractUsesAtomicContextAssembly(t *testing.T) {
 	}
 }
 
-func TestH3BindingDefaultDeadlineAndPriority(t *testing.T) {
+func TestBindingDefaultDeadlineAndPriority(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
 	descriptor := base.Descriptor()
 	captured := make(chan engine.GenerateRequest, 1)
@@ -192,7 +192,7 @@ func TestH3BindingDefaultDeadlineAndPriority(t *testing.T) {
 	}
 }
 
-func TestH4BindingOptionalContainmentProviderHooks(t *testing.T) {
+func TestBindingOptionalContainmentProviderHooks(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)
@@ -234,7 +234,7 @@ func TestH4BindingOptionalContainmentProviderHooks(t *testing.T) {
 	}
 }
 
-func TestH5BindingHelpersRejectForeignSessionScope(t *testing.T) {
+func TestBindingHelpersRejectForeignSessionScope(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)

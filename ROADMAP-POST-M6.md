@@ -136,7 +136,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, security, telemetry
 - **Milestone:** H1
 - **Details:** Resolve AUD-E3: when secret redaction mutates prompt/context/input before adapter execution, emit observable degradation metadata/telemetry (no secret values) and record effective-input assumptions; tests for generate/stream/tokenize/template paths.
-- **Files:** `runtime/generate.go`, `runtime/m4.go`, `runtime/measure`/telemetry, tests, docs
+- **Files:** `runtime/generate.go`, `runtime/redaction.go`, `runtime/measure`/telemetry, tests, docs
 - **Acceptance:** Redaction mutation observable without leaking secrets; no false normal path; other degradation records conserve RT-09 semantics.
 - **Verification:** Tests checking degradation event/metadata and no secret leakage; `task check`.
 - **Blocked by:** —
@@ -162,7 +162,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, control, audit
 - **Milestone:** H2
 - **Details:** Resolve AUD-L3/AUD-D3: implement chosen ADR semantics. Distinguish `recorded` state (expectation/invariance/role/target/mission) from `applied` engine effects; preserve real fallback/abort containment effects; if actuation is chosen, bind only explicit supported effects to engine/deep-hook/sampling/context with auditable applied record; update binding/telemetry/DICE matrix/conformance; no controller/policy algorithms in Quay.
-- **Files:** `runtime/control`, `runtime/m4.go`, `adapters/driving/linkport/m4.go`, `conformance`, docs/program/dice-coverage-matrix.md, docs/open-questions
+- **Files:** `runtime/control`, `runtime/control.go`, `adapters/driving/linkport/control.go`, `conformance`, docs/program/dice-coverage-matrix.md, docs/open-questions
 - **Acceptance:** No false `applied`; audit/telemetry matches effect; external controller contract documented; Linkport optional outcome decision applied; tests.
 - **Verification:** Control unit/integration/conformance tests; `task check`; docs links.
 - **Blocked by:** `h0-decisions-adrs`, `h0-requirements-gaps`
@@ -174,7 +174,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, containment, binding, linkport
 - **Milestone:** H2
 - **Details:** Resolve AUD-L4/AUD-E1/AUD-D1 entirely Quay-local: add runtime scope/agent-level containment/egress/wipe/isolation report covering all sessions in a scope; binding default containment targets adapter scope (`SessionScope`); tests for memory + interaction session agents and blast-radius/grouping (`sessionsForScope` pattern). Linkport southbound propagation hook/scope semantics is an H4 pairing convenience, not a blocker for this task.
-- **Files:** `runtime/m4.go`, `runtime/containment`, `runtime/session.go`, `runtime/host.go`, `adapters/driving/linkport/m4.go`, conformance tests, docs
+- **Files:** `runtime/containment.go`, `runtime/observability.go`, `runtime/containment`, `runtime/session.go`, `runtime/host.go`, `adapters/driving/linkport/control.go`, conformance tests, docs
 - **Acceptance:** RT-49; binding default containment covers all agent sessions; `EgressAllowed` scope-aware; isolation report accurate; legacy per-session APIs documented; no cross-agent effect.
 - **Verification:** Multi-session agent containment/egress/isolation/regression tests; `task check`.
 - **Blocked by:** `h0-decisions-adrs`, `h0-requirements-gaps`, `h2-reversible-containment`
@@ -186,7 +186,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, containment, linkport
 - **Milestone:** H2
 - **Details:** Resolve AUD-L5/AUD-E2/AUD-D7 entirely Quay-local: separate reversible contain/release from destructive data quarantine/wipe; add audited release/unquarantine in contextstore/memory/kv that preserves state (wipe only when explicitly requested); map Linkport `ContainmentRequest` to reversible containment unless explicit quarantine semantics; preserve rollback/quarantine/trust guards; update docs/open questions. Linkport northbound release/recover is an H4 optional amendment.
-- **Files:** `runtime/m4.go`, `runtime/contextstore`, `runtime/memory`, `runtime/kv`, `runtime/containment`, `adapters/driving/linkport/m4.go`, tests/docs
+- **Files:** `runtime/containment.go`, `runtime/contextstore`, `runtime/memory`, `runtime/kv`, `runtime/containment`, `adapters/driving/linkport/control.go`, tests/docs
 - **Acceptance:** RT-54; containment/release preserves long-horizon state; wipe remains explicit/destructive; audit distinguishes contain/quarantine/release/wipe; Linkport mapping tests; trust/data guards remain.
 - **Verification:** State-preservation, release, audit, guard, binding tests; `task check`.
 - **Blocked by:** `h0-decisions-adrs`, `h0-requirements-gaps`
@@ -210,7 +210,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, security, visibility, archtest
 - **Milestone:** H2
 - **Details:** Resolve AUD-L11/RT-53: make evaluator/agent visibility boundary mechanical via facade type split (e.g., narrow `AgentSession` interface/view accepted by binding, `*Session` for evaluator/audit) rather than relying on method-choice convention; keep binding on agent view; add facade/binding/conformance negative tests that evaluator data cannot leak via agent APIs/telemetry. Note `tools/archtest` enforces imports only and cannot enforce intra-package method choice.
-- **Files:** `runtime/session.go`, `runtime/m4.go`, `adapters/driving/linkport/memory.go`, tests, conformance tests, docs
+- **Files:** `runtime/session.go`, `runtime/containment.go`, `runtime/observability.go`, `adapters/driving/linkport/memory.go`, tests, conformance tests, docs
 - **Acceptance:** RT-53; facade type split prevents agent-facing callers from invoking unfiltered evaluator methods; evaluator/audit path remains available; negative tests; `task check` clean.
 - **Verification:** Facade type-compile/binding/conformance visibility negative tests; `task check`.
 - **Blocked by:** `h0-decisions-adrs`, `h0-requirements-gaps`
@@ -224,7 +224,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, session, resources, kv
 - **Milestone:** H3
 - **Details:** Resolve AUD-L10/R3/D6: add session close/TTL/eviction (paired with snapshot/restore for continuity), accountant/session-map cleanup, KV handle/checkpoint byte caps, active/recent blast-radius accounting instead of ever-bound sessions; configurable local policy, no hidden DICE thresholds; tests for bounded growth and recovery policy.
-- **Files:** `runtime/host.go`, `runtime/session.go`, `runtime/resources`, `runtime/kv`, `runtime/m5.go`, `runtime/recovery`, tests/docs
+- **Files:** `runtime/host.go`, `runtime/session.go`, `runtime/session_lifecycle.go`, `runtime/resources`, `runtime/kv`, `runtime/scheduling.go`, `runtime/recovery.go`, `runtime/recovery`, tests/docs
 - **Acceptance:** RT-52 + RT-13/16/44/45; close/evict frees state/accounting/KV; snapshot restore preserves continuity; blast radius considers active/recent; tests.
 - **Verification:** Eviction/close/accounting/KV-byte/blast-radius tests; `task check`.
 - **Blocked by:** `h0-decisions-adrs`, `h0-requirements-gaps`
@@ -248,7 +248,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, security, trust, recovery
 - **Milestone:** H3
 - **Details:** Resolve AUD-L8/AUD-B4/AUD-D5 Quay-locally: align `Session.Recover` with non-valid credential refusal; scope Quay/binding trust evidence per agent/session/model boundary as decided (default: per-endpoint suffices, Linkport trust scope fields deferred to H4 unless multi-agent-per-endpoint is required); bound timestamp skew and prevent future-dated trust signal wedge; require clear-signal provenance/ref; emit telemetry for refused trust signals; add tests.
-- **Files:** `runtime/m4.go`, `runtime/security`, `adapters/driving/linkport/trust.go`, tests/docs
+- **Files:** `runtime/trust.go`, `runtime/security`, `adapters/driving/linkport/trust.go`, tests/docs
 - **Acceptance:** RT-51 + RT-47/42; credential statuses fail closed; skew/refusal telemetry; scope isolation; tests. Linkport trust scope/time amendments explicitly deferred to H4 unless needed.
 - **Verification:** Trust/order/scope/recovery tests; `task check`.
 - **Blocked by:** `h0-decisions-adrs`, `h0-requirements-gaps`
@@ -260,7 +260,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, telemetry, audit
 - **Milestone:** H3
 - **Details:** Resolve AUD-R1: add per-class/per-session reservation or priority so containment/trust/recovery evidence cannot be silently evicted by chatty admission/probe/resource events; track eviction separately from validation drops; avoid emitting resource-query telemetry churn; update isolation report/telemetry tests/docs.
-- **Files:** `runtime/telemetry`, `runtime/m4.go`, `runtime/m5.go`, `runtime/lifecycle.go`, tests/docs
+- **Files:** `runtime/telemetry`, `runtime/observability.go`, `runtime/scheduling.go`, `runtime/recovery.go`, `runtime/lifecycle.go`, tests/docs
 - **Acceptance:** Critical events retained under noisy load; eviction counter distinct from validation drops; no unbounded memory; tests.
 - **Verification:** Telemetry retention/eviction/reservation tests; `task check`.
 - **Blocked by:** —
@@ -272,7 +272,7 @@ Existing `RT-*`/`ENG-*`/`IF-*` IDs remain unchanged and assigned to their origin
 - **Tags:** post-m6, runtime, recovery, concurrency
 - **Milestone:** H3
 - **Details:** Resolve AUD-R2/E5: ensure auto-recovery/model restart handles in-flight requests deterministically (drain/refuse/notify affected sessions), emits per-session availability/recovery evidence, avoids restart amplification loops; document/test safe opt-in combinations (prompt cache + auto-recovery + blast radius).
-- **Files:** `runtime/m5.go`, `runtime/lifecycle.go`, `runtime/recovery`, tests/docs
+- **Files:** `runtime/recovery.go`, `runtime/lifecycle.go`, `runtime/recovery`, tests/docs
 - **Acceptance:** No silent loss/undistinguished affected sessions; tests for in-flight auto-recovery/stale handle/combination; docs truthful.
 - **Verification:** Concurrency/race tests; `task check`.
 - **Blocked by:** —

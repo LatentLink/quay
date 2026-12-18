@@ -12,7 +12,7 @@ import (
 	"github.com/LatentLink/quay/testkit"
 )
 
-func TestM5SchedulingAdmissionBackpressureCapacityAndStreamLease(t *testing.T) {
+func TestSchedulingAdmissionBackpressureCapacityAndStreamLease(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	descriptor := base.Descriptor()
 	started := make(chan engine.RequestID, 4)
@@ -22,7 +22,7 @@ func TestM5SchedulingAdmissionBackpressureCapacityAndStreamLease(t *testing.T) {
 		GenerateFn: func(_ context.Context, request engine.GenerateRequest) (engine.GenerationResult, error) {
 			started <- request.RequestID
 			<-release
-			result := m4Result(request, descriptor, "ok")
+			result := testGenerationResult(request, descriptor, "ok")
 			result.Stats.Usage = engine.Usage{InputTokens: 2, OutputTokens: 3, TotalTokens: 5}
 			return result, nil
 		},
@@ -155,7 +155,7 @@ func TestM5SchedulingAdmissionBackpressureCapacityAndStreamLease(t *testing.T) {
 	}
 }
 
-func TestM5AdmissionDeadlineAndCancellation(t *testing.T) {
+func TestAdmissionDeadlineAndCancellation(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	descriptor := base.Descriptor()
 	started := make(chan struct{}, 1)
@@ -165,7 +165,7 @@ func TestM5AdmissionDeadlineAndCancellation(t *testing.T) {
 		GenerateFn: func(_ context.Context, request engine.GenerateRequest) (engine.GenerationResult, error) {
 			started <- struct{}{}
 			<-release
-			return m4Result(request, descriptor, "ok"), nil
+			return testGenerationResult(request, descriptor, "ok"), nil
 		},
 	}
 	config := testConfig()
@@ -225,7 +225,7 @@ func TestM5AdmissionDeadlineAndCancellation(t *testing.T) {
 	}
 }
 
-func TestM5OOMDegradedRecoveryPolicyFallbackAndSelection(t *testing.T) {
+func TestOOMDegradedRecoveryPolicyFallbackAndSelection(t *testing.T) {
 	primary := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	primaryDescriptor := primary.Descriptor()
 	fallback := mock.New(mock.WithProfile(engine.ProfileClosedShallow), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
@@ -383,7 +383,7 @@ func TestM5OOMDegradedRecoveryPolicyFallbackAndSelection(t *testing.T) {
 	}
 }
 
-func TestM5DeviceFailureDegradesAndReportsAvailability(t *testing.T) {
+func TestDeviceFailureDegradesAndReportsAvailability(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	descriptor := base.Descriptor()
 	scripted := &testkit.Engine{
@@ -437,7 +437,7 @@ func (s *failingStream) Next() (engine.StreamFrame, error) {
 }
 func (s *failingStream) Close() error { return nil }
 
-func TestM5SessionBindingMismatchAndMidStreamDegradation(t *testing.T) {
+func TestSessionBindingMismatchAndMidStreamDegradation(t *testing.T) {
 	openAdapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	closedAdapter := mock.New(mock.WithProfile(engine.ProfileClosedShallow), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	host, err := runtime.NewHost(runtime.WithConfig(testConfig()), runtime.WithClock(fixedClock))

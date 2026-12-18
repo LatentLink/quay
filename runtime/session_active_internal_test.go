@@ -6,7 +6,7 @@ import (
 	"github.com/LatentLink/quay/engine"
 )
 
-func TestM4BeginActiveRejectsContainedSession(t *testing.T) {
+func TestBeginActiveRejectsContainedSession(t *testing.T) {
 	host, err := NewHost()
 	if err != nil {
 		t.Fatalf("NewHost() = %v", err)

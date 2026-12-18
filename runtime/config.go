@@ -270,8 +270,8 @@ func validateFallbackModels(fallbacks map[engine.ModelID]engine.ModelID) error {
 }
 
 // EffectiveConfig is the normalized configuration recorded by the runtime.
-// These M1 fields are recorded, not enforced, except for the fixed safety
-// boundary flags; admission/context/cache enforcement lands in later milestones.
+// These fields are recorded, not enforced, except for the fixed safety
+// boundary flags; admission/context/cache enforcement is configured separately.
 type EffectiveConfig struct {
 	Environment             string
 	RuntimeVersion          string

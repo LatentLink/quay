@@ -13,8 +13,8 @@ import (
 	"github.com/LatentLink/quay/testkit"
 )
 
-func TestH2ControlRecordedAppliedAndUnsupportedOutcomes(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestControlRecordedAppliedAndUnsupportedOutcomes(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	session, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "control", Scope: "agent"})
 	if err != nil {
 		t.Fatalf("OpenSession() = %v", err)
@@ -61,8 +61,8 @@ func TestH2ControlRecordedAppliedAndUnsupportedOutcomes(t *testing.T) {
 	}
 }
 
-func TestH2ReversibleContainmentAndQuarantineReleasePreserveState(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestReversibleContainmentAndQuarantineReleasePreserveState(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	ref := runtime.SessionRef{SessionID: "reversible", Scope: "agent"}
 	session, err := host.OpenSession(t.Context(), ref)
 	if err != nil {
@@ -153,8 +153,8 @@ func TestH2ReversibleContainmentAndQuarantineReleasePreserveState(t *testing.T) 
 	}
 }
 
-func TestH2ScopeContainmentCoversAgentSessionsAndFutureSessions(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestScopeContainmentCoversAgentSessionsAndFutureSessions(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	oldSession, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "s1", Scope: "agent-a"})
 	if err != nil {
 		t.Fatalf("OpenSession(a1) = %v", err)
@@ -260,7 +260,7 @@ func TestH2ScopeContainmentCoversAgentSessionsAndFutureSessions(t *testing.T) {
 	}
 }
 
-func TestH2GenerateWithContextHygieneBudgetAndConflictResolution(t *testing.T) {
+func TestGenerateWithContextHygieneBudgetAndConflictResolution(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	descriptor := base.Descriptor()
 	var seenContext []engine.Message
@@ -480,8 +480,8 @@ func TestH2GenerateWithContextHygieneBudgetAndConflictResolution(t *testing.T) {
 	}
 }
 
-func TestH2AgentSessionVisibilityBoundary(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestAgentSessionVisibilityBoundary(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	session, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "visibility", Scope: "agent"})
 	if err != nil {
 		t.Fatalf("OpenSession() = %v", err)
@@ -562,8 +562,8 @@ func TestH2AgentSessionVisibilityBoundary(t *testing.T) {
 	}
 }
 
-func TestH5ReleaseScopePreservesIndependentStoppedAndFallbackStates(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestReleaseScopePreservesIndependentStoppedAndFallbackStates(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	prov := engine.Provenance{Source: "controller"}
 	active, _ := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "active", Scope: "agent-c"})
 	stopped, _ := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "stopped", Scope: "agent-c"})

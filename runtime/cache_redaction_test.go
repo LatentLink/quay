@@ -11,7 +11,7 @@ import (
 	"github.com/LatentLink/quay/runtime"
 )
 
-func TestH1PromptCacheConfigAppliedAndRecordedEffective(t *testing.T) {
+func TestPromptCacheConfigAppliedAndRecordedEffective(t *testing.T) {
 	config := testConfig()
 	config.PromptCacheMode = engine.PromptCacheDisabled
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
@@ -61,7 +61,7 @@ func TestH1PromptCacheConfigAppliedAndRecordedEffective(t *testing.T) {
 	}
 }
 
-func TestH1RedactionMutationEmitsDegradationWithoutLeakingSecrets(t *testing.T) {
+func TestRedactionMutationEmitsDegradationWithoutLeakingSecrets(t *testing.T) {
 	host, _, handle := setupMockHost(t, engine.ProfileOpenDeep)
 	const secret = "sk-h1-redaction-secret"
 	if err := host.RegisterSecret("h1", secret); err != nil {
@@ -159,7 +159,7 @@ func TestH1RedactionMutationEmitsDegradationWithoutLeakingSecrets(t *testing.T) 
 	}
 }
 
-func TestH5NonTextOpaqueBoundaryDistinctFromSecretMutation(t *testing.T) {
+func TestNonTextOpaqueBoundaryDistinctFromSecretMutation(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock),
 		mock.WithEnvironment("test-env"), mock.WithModalities(engine.ModalityText, engine.ModalityImage))
 	descriptor := adapter.Descriptor()

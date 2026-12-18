@@ -12,7 +12,7 @@ import (
 	"github.com/LatentLink/quay/runtime/repro"
 )
 
-func TestM5ReproducibilityBundleRoundTripAuditAndReplay(t *testing.T) {
+func TestReproducibilityBundleRoundTripAuditAndReplay(t *testing.T) {
 	host, _, handle := setupMockHost(t, engine.ProfileOpenDeep)
 	request := makeRequest(handle, "req-repro")
 	request.Session.SessionID = "session-repro"

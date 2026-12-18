@@ -10,7 +10,7 @@ import (
 	"github.com/LatentLink/quay/runtime"
 )
 
-func TestM5ConcurrentScaleIsolationAndCapacityEvidence(t *testing.T) {
+func TestConcurrentScaleIsolationAndCapacityEvidence(t *testing.T) {
 	config := testConfig()
 	config.MaxConcurrentRequests = 4
 	config.MaxQueuedRequests = 32

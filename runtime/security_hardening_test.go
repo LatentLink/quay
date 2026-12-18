@@ -13,7 +13,7 @@ import (
 	"github.com/LatentLink/quay/testkit"
 )
 
-func m4Result(request engine.GenerateRequest, descriptor engine.ModelDescriptor, output string) engine.GenerationResult {
+func testGenerationResult(request engine.GenerateRequest, descriptor engine.ModelDescriptor, output string) engine.GenerationResult {
 	return engine.GenerationResult{
 		RequestID:    request.RequestID,
 		ModelHandle:  request.ModelHandle,
@@ -52,7 +52,7 @@ func (s *scriptedFrames) Next() (engine.StreamFrame, error) {
 
 func (s *scriptedFrames) Close() error { return nil }
 
-func TestM4PromptsStreamsMemoryAndLateSecretRedaction(t *testing.T) {
+func TestPromptsStreamsMemoryAndLateSecretRedaction(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	descriptor := base.Descriptor()
 	var seenInput, seenContext string
@@ -61,10 +61,10 @@ func TestM4PromptsStreamsMemoryAndLateSecretRedaction(t *testing.T) {
 		GenerateFn: func(_ context.Context, request engine.GenerateRequest) (engine.GenerationResult, error) {
 			seenInput = request.Input.Parts[0].Text
 			seenContext = request.Context[0].Parts[0].Text
-			return m4Result(request, descriptor, "echo sk-super-secret"), nil
+			return testGenerationResult(request, descriptor, "echo sk-super-secret"), nil
 		},
 		StreamFn: func(_ context.Context, request engine.GenerateRequest) (engine.Stream, error) {
-			stats := m4Result(request, descriptor, "stream").Stats
+			stats := testGenerationResult(request, descriptor, "stream").Stats
 			return &scriptedFrames{frames: []engine.StreamFrame{
 				{RequestID: request.RequestID, Sequence: 0, Kind: engine.StreamFrameDelta,
 					TextDelta: "sk-super-secret", Token: &engine.Token{ID: 2, Text: "sk-super-secret"}},
@@ -214,8 +214,8 @@ func TestM4PromptsStreamsMemoryAndLateSecretRedaction(t *testing.T) {
 	}
 }
 
-func TestM4EgressFailClosedContainmentRollbackAndRecoveryGuards(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestEgressFailClosedContainmentRollbackAndRecoveryGuards(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	session, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "guard-session", Scope: "scope"})
 	if err != nil {
 		t.Fatalf("OpenSession() = %v", err)
@@ -287,7 +287,7 @@ func TestM4EgressFailClosedContainmentRollbackAndRecoveryGuards(t *testing.T) {
 	}
 }
 
-func TestM4ControlCapabilityGatingPerBoundModel(t *testing.T) {
+func TestControlCapabilityGatingPerBoundModel(t *testing.T) {
 	openAdapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	closedAdapter := mock.New(mock.WithProfile(engine.ProfileClosedShallow), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	host, err := runtime.NewHost(runtime.WithConfig(testConfig()))
@@ -352,7 +352,7 @@ func TestM4ControlCapabilityGatingPerBoundModel(t *testing.T) {
 	}
 }
 
-func TestM4ErrorRedactionOutsideGenerate(t *testing.T) {
+func TestErrorRedactionOutsideGenerate(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	descriptor := base.Descriptor()
 	scripted := &testkit.Engine{
@@ -383,8 +383,8 @@ func TestM4ErrorRedactionOutsideGenerate(t *testing.T) {
 	}
 }
 
-func TestM4SnapshotRollbackFidelityMemoryConflictAndClearContextQuarantine(t *testing.T) {
-	host, _, handle := newM4Host(t, engine.ProfileOpenDeep)
+func TestSnapshotRollbackFidelityMemoryConflictAndClearContextQuarantine(t *testing.T) {
+	host, _, handle := newLoadedHost(t, engine.ProfileOpenDeep)
 	if err := host.RegisterSecret("api", "sk-super-secret"); err != nil {
 		t.Fatalf("RegisterSecret() = %v", err)
 	}

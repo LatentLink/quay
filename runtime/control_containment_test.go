@@ -13,7 +13,7 @@ import (
 	"github.com/LatentLink/quay/testkit"
 )
 
-func newM4Host(t *testing.T, profile engine.AccessProfile) (*runtime.Host, *mock.Engine, engine.ModelHandle) {
+func newLoadedHost(t *testing.T, profile engine.AccessProfile) (*runtime.Host, *mock.Engine, engine.ModelHandle) {
 	t.Helper()
 	adapter := mock.New(mock.WithProfile(profile), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	host, err := runtime.NewHost(runtime.WithConfig(testConfig()), runtime.WithClock(fixedClock))
@@ -33,8 +33,8 @@ func newM4Host(t *testing.T, profile engine.AccessProfile) (*runtime.Host, *mock
 	return host, adapter, loaded.Handle
 }
 
-func TestM4ControlContainmentIsolationAndTelemetry(t *testing.T) {
-	host, _, handle := newM4Host(t, engine.ProfileOpenDeep)
+func TestControlContainmentIsolationAndTelemetry(t *testing.T) {
+	host, _, handle := newLoadedHost(t, engine.ProfileOpenDeep)
 	if err := host.RegisterSecret("provider_api", "sk-super-secret"); err != nil {
 		t.Fatalf("RegisterSecret() = %v", err)
 	}
@@ -95,7 +95,7 @@ func TestM4ControlContainmentIsolationAndTelemetry(t *testing.T) {
 	if events := sessionA.ControlEvents(); len(events) < 4 {
 		t.Fatalf("ControlEvents() = %d", len(events))
 	}
-	if closedHost, _, _ := newM4Host(t, engine.ProfileClosedShallow); closedHost != nil {
+	if closedHost, _, _ := newLoadedHost(t, engine.ProfileClosedShallow); closedHost != nil {
 		closedSession, _ := closedHost.OpenSession(t.Context(), runtime.SessionRef{SessionID: "closed"})
 		unsupported, err := closedSession.ApplyControl(t.Context(), runtime.ControlMessage{
 			ID: "c5", Kind: runtime.ControlKindIntervention, Provenance: prov,
@@ -238,7 +238,7 @@ func (s *ctxBlockingStream) Next() (engine.StreamFrame, error) {
 
 func (s *ctxBlockingStream) Close() error { return nil }
 
-func TestM4ContainmentCancelsInFlightStream(t *testing.T) {
+func TestContainmentCancelsInFlightStream(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock))
 	descriptor := base.Descriptor()
 	var stream *ctxBlockingStream
@@ -285,8 +285,8 @@ func TestM4ContainmentCancelsInFlightStream(t *testing.T) {
 	_ = child.Close()
 }
 
-func TestM4TrustSignalsAndGuaranteeMetadata(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestTrustSignalsAndGuaranteeMetadata(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	if evidence, applied := host.TrustEvidence(); applied || evidence.Quarantined {
 		t.Fatalf("initial TrustEvidence() = %+v, %v", evidence, applied)
 	}

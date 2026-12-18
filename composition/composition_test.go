@@ -778,7 +778,7 @@ func TestBundleRevalidateProbesDetectsPostStartDrift(t *testing.T) {
 	}
 }
 
-func TestH5ConcurrentRevalidateProbes(t *testing.T) {
+func TestConcurrentRevalidateProbes(t *testing.T) {
 	config := configFor(engine.ProfileOpenDeep)
 	bundle, err := composition.New(t.Context(), config)
 	if err != nil {

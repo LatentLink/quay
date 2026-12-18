@@ -13,8 +13,8 @@ import (
 	"github.com/LatentLink/quay/runtime/telemetry"
 )
 
-func TestH3TrustScopedIsolationSkewRefusalAndCredentialRecovery(t *testing.T) {
-	host, _, _ := newM4Host(t, engine.ProfileOpenDeep)
+func TestTrustScopedIsolationSkewRefusalAndCredentialRecovery(t *testing.T) {
+	host, _, _ := newLoadedHost(t, engine.ProfileOpenDeep)
 	prov := engine.Provenance{Source: "external"}
 	if err := host.ApplyTrustSignalForScope("agent-a", runtime.TrustSignal{
 		Kind: runtime.TrustSignalQuarantine, Value: "true", Ref: "quarantine://a", Provenance: prov,
@@ -109,7 +109,7 @@ func runtimeSignal(kind, value, ref string, observed time.Time) security.TrustSi
 	}
 }
 
-func TestH3SessionLifecycleCloseEvictQuotasAndSnapshotContinuity(t *testing.T) {
+func TestSessionLifecycleCloseEvictQuotasAndSnapshotContinuity(t *testing.T) {
 	now := fixedTime
 	clock := func() time.Time { return now }
 	config := testConfig()
@@ -232,7 +232,7 @@ func TestH3SessionLifecycleCloseEvictQuotasAndSnapshotContinuity(t *testing.T) {
 	}
 }
 
-func TestH3RecoveryBlastRadiusRecentWindowAutoDrainAndCooldown(t *testing.T) {
+func TestRecoveryBlastRadiusRecentWindowAutoDrainAndCooldown(t *testing.T) {
 	now := fixedTime
 	clock := func() time.Time { return now }
 	config := testConfig()
@@ -341,7 +341,7 @@ func TestH3RecoveryBlastRadiusRecentWindowAutoDrainAndCooldown(t *testing.T) {
 	}
 }
 
-func TestH5LifecycleEvictionDefaultsScopeQuarantineAndSnapshots(t *testing.T) {
+func TestLifecycleEvictionDefaultsScopeQuarantineAndSnapshots(t *testing.T) {
 	now := fixedTime
 	clock := func() time.Time { return now }
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(clock), mock.WithEnvironment("test-env"))
@@ -460,7 +460,7 @@ func (a *blockingGenerateAdapter) Generate(ctx context.Context, _ engine.Generat
 	return engine.GenerationResult{}, engine.MapError("generate", ctx.Err())
 }
 
-func TestH3TelemetryReservationsEvictionCounterAndNoResourceChurn(t *testing.T) {
+func TestTelemetryReservationsEvictionCounterAndNoResourceChurn(t *testing.T) {
 	hub := telemetry.NewHub(fixedClock, "runtime-utc", 4, nil)
 	for i := 0; i < 4; i++ {
 		if _, err := hub.Record(telemetry.Event{
@@ -507,7 +507,7 @@ func TestH3TelemetryReservationsEvictionCounterAndNoResourceChurn(t *testing.T) 
 		}
 	}
 
-	host, _, handle := newM4Host(t, engine.ProfileOpenDeep)
+	host, _, handle := newLoadedHost(t, engine.ProfileOpenDeep)
 	report := host.IsolationReport()
 	before := report.EvictedTelemetryEvents
 	if _, err := host.Resources(t.Context(), handle); err != nil {
@@ -535,7 +535,7 @@ func (a *oomAutoRecoverAdapter) Generate(context.Context, engine.GenerateRequest
 	return engine.GenerationResult{}, engine.NewError(engine.ErrOOM, engine.CodeOOM, "generate", "engine out of memory")
 }
 
-func TestH3AutoRecoveryCooldownPreventsAmplification(t *testing.T) {
+func TestAutoRecoveryCooldownPreventsAmplification(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
 	adapter := &oomAutoRecoverAdapter{Engine: base}
 	descriptor := base.Descriptor()

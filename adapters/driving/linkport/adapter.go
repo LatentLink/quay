@@ -32,7 +32,7 @@ const DefaultInteractionDeadline = 2 * time.Minute
 
 // TrustConfig supplies the runtime/model identity, credential, quarantine, and
 // revocation evidence exposed through Linkport TrustProvider. Trust decisions
-// remain external; M2 exposes configured evidence only.
+// remain external; this binding exposes configured evidence only.
 type TrustConfig struct {
 	EvidenceID       string
 	IdentityRef      string
