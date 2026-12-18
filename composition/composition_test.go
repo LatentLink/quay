@@ -167,6 +167,16 @@ func TestNewEmbeddedBundleRegistersManifestAndProbes(t *testing.T) {
 			if err := contract.ValidateProfileDeclaration(bundle.ProfileDeclaration); err != nil {
 				t.Fatalf("profile declaration invalid: %v", err)
 			}
+			if len(bundle.Manifest.ControlHooks) == 0 {
+				t.Fatal("derived manifest omitted runtime control hooks")
+			}
+			if profile == engine.ProfileClosedShallow {
+				for _, hook := range bundle.Manifest.ControlHooks {
+					if hook == "steering" {
+						t.Fatal("closed/shallow manifest advertised steering hook")
+					}
+				}
+			}
 			if profile == engine.ProfileAnalytic && bundle.Manifest.AccessProfile != contract.AccessProfileClosedShallow {
 				t.Fatalf("analytic manifest access profile = %q", bundle.Manifest.AccessProfile)
 			}

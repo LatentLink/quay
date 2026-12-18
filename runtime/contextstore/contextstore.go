@@ -241,8 +241,9 @@ func isStale(entry Entry, now time.Time) bool {
 
 // Store is a session-local ordered context store.
 type Store struct {
-	mu      sync.Mutex
-	entries []Entry
+	mu          sync.Mutex
+	entries     []Entry
+	quarantined bool
 }
 
 // NewStore constructs an empty context store.
@@ -317,13 +318,29 @@ func (s *Store) Clear() {
 	s.entries = nil
 }
 
-// Quarantine marks all stored entries tainted.
+// Wipe clears all context entries and clears the quarantine flag.
+func (s *Store) Wipe() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = nil
+	s.quarantined = false
+}
+
+// Quarantine marks all stored entries tainted and records store quarantine.
 func (s *Store) Quarantine() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.quarantined = true
 	for i := range s.entries {
 		s.entries[i].Tainted = true
 	}
+}
+
+// IsQuarantined reports the local context quarantine state.
+func (s *Store) IsQuarantined() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.quarantined
 }
 
 // Snapshot captures entries for rollback.

@@ -188,3 +188,34 @@ func TestRetentionAfterRestartUsesNumericOrder(t *testing.T) {
 		t.Fatalf("ListCheckpoints(evicted) = %+v, want cp-9..cp-13", checkpoints)
 	}
 }
+
+func TestQuarantineMarkerPersistsWithoutCheckpoints(t *testing.T) {
+	dir := t.TempDir()
+	store, err := kv.NewStore(dir, 2, clock)
+	if err != nil {
+		t.Fatalf("NewStore() = %v", err)
+	}
+	if err := store.Quarantine("session-q"); err != nil {
+		t.Fatalf("Quarantine() = %v", err)
+	}
+	reopened, err := kv.NewStore(dir, 2, clock)
+	if err != nil {
+		t.Fatalf("NewStore(reopen) = %v", err)
+	}
+	if !reopened.IsQuarantined("session-q") {
+		t.Fatal("quarantine marker lost when session has no checkpoints")
+	}
+	if _, err := reopened.SaveCheckpoint("session-q", []byte("blocked")); !errors.Is(err, kv.ErrQuarantined) {
+		t.Fatalf("SaveCheckpoint(quarantined) = %v, want quarantined", err)
+	}
+	if err := reopened.Wipe("session-q"); err != nil {
+		t.Fatalf("Wipe() = %v", err)
+	}
+	cleared, err := kv.NewStore(dir, 2, clock)
+	if err != nil {
+		t.Fatalf("NewStore(cleared) = %v", err)
+	}
+	if cleared.IsQuarantined("session-q") {
+		t.Fatal("quarantine marker survived wipe")
+	}
+}

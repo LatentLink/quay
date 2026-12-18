@@ -1,0 +1,376 @@
+// Package security provides local secret-boundary, redaction, minimal
+// subprocess-environment, and external trust-signal evidence mechanics. It
+// does not implement policy, attestation, revocation-policy, or egress-route
+// decisions; external components supply signals and policy remains outside.
+package security
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/LatentLink/quay/engine"
+)
+
+const redactedValue = "[REDACTED]"
+
+const maxTrustSignals = 1024
+
+// Redactor replaces registered secret values and sensitive map keys.
+type Redactor struct {
+	mu      sync.RWMutex
+	secrets []string
+}
+
+// NewRedactor constructs a redactor with optional secret values.
+func NewRedactor(secrets ...string) *Redactor {
+	r := &Redactor{}
+	for _, secret := range secrets {
+		r.AddSecret(secret)
+	}
+	return r
+}
+
+// AddSecret registers a non-empty secret value for redaction.
+func (r *Redactor) AddSecret(value string) {
+	if value == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.Contains(r.secrets, value) {
+		return
+	}
+	r.secrets = append(r.secrets, value)
+	// Longest first so overlapping secrets redact predictably.
+	sort.SliceStable(r.secrets, func(i, j int) bool { return len(r.secrets[i]) > len(r.secrets[j]) })
+}
+
+// RedactString replaces registered secret values with [REDACTED].
+func (r *Redactor) RedactString(value string) string {
+	if value == "" {
+		return ""
+	}
+	r.mu.RLock()
+	secrets := slices.Clone(r.secrets)
+	r.mu.RUnlock()
+	for _, secret := range secrets {
+		value = strings.ReplaceAll(value, secret, redactedValue)
+	}
+	return value
+}
+
+// RedactMap returns a deep-copied map with sensitive keys and registered
+// secret values redacted.
+func (r *Redactor) RedactMap(values map[string]any) map[string]any {
+	if values == nil {
+		return nil
+	}
+	result := make(map[string]any, len(values))
+	for key, value := range values {
+		if sensitiveKey(key) {
+			result[key] = redactedValue
+			continue
+		}
+		result[key] = r.RedactValue(value)
+	}
+	return result
+}
+
+// RedactValue recursively redacts strings, byte slices, maps, and slices.
+func (r *Redactor) RedactValue(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return r.RedactString(typed)
+	case []byte:
+		return []byte(r.RedactString(string(typed)))
+	case map[string]any:
+		return r.RedactMap(typed)
+	case map[string]string:
+		result := make(map[string]string, len(typed))
+		for key, entry := range typed {
+			if sensitiveKey(key) {
+				result[key] = redactedValue
+				continue
+			}
+			result[key] = r.RedactString(entry)
+		}
+		return result
+	case []any:
+		result := make([]any, len(typed))
+		for i, entry := range typed {
+			result[i] = r.RedactValue(entry)
+		}
+		return result
+	case []string:
+		result := make([]string, len(typed))
+		for i, entry := range typed {
+			result[i] = r.RedactString(entry)
+		}
+		return result
+	default:
+		return value
+	}
+}
+
+func sensitiveKey(key string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	normalized = strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(normalized)
+	for _, candidate := range []string{
+		"secret", "password", "passwd", "passphrase", "api_key", "apikey",
+		"authorization", "credential", "private_key", "access_key",
+		"token", "refresh_token", "session_token", "bearer_token",
+		"cookie", "set_cookie", "signature", "pat",
+	} {
+		if normalized == candidate || strings.HasSuffix(normalized, "_"+candidate) || strings.HasPrefix(normalized, candidate+"_") {
+			return true
+		}
+	}
+	return false
+}
+
+// SecretBoundary owns provider credentials/API keys separately from context,
+// prompts, telemetry, and logs. Secrets are supplied to a callback without
+// exposing a direct getter.
+type SecretBoundary struct {
+	mu       sync.RWMutex
+	values   map[string]string
+	redactor *Redactor
+}
+
+// NewSecretBoundary constructs a secret boundary with its own redactor.
+func NewSecretBoundary() *SecretBoundary {
+	return &SecretBoundary{values: make(map[string]string), redactor: NewRedactor()}
+}
+
+// Store registers a named secret and adds its value to redaction.
+func (s *SecretBoundary) Store(name, value string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("security: secret name must not be empty")
+	}
+	if value == "" {
+		return errors.New("security: secret value must not be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.values[name] = value
+	s.redactor.AddSecret(value)
+	return nil
+}
+
+// WithSecret provides a secret value to fn without returning a direct getter.
+func (s *SecretBoundary) WithSecret(name string, fn func(string) error) error {
+	s.mu.RLock()
+	value, ok := s.values[name]
+	s.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("security: secret %q is not configured", name)
+	}
+	if fn == nil {
+		return errors.New("security: secret callback is required")
+	}
+	return fn(value)
+}
+
+// Names returns configured secret names only (never values).
+func (s *SecretBoundary) Names() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	names := make([]string, 0, len(s.values))
+	for name := range s.values {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Redactor returns the boundary's redactor for telemetry/context/log use.
+func (s *SecretBoundary) Redactor() *Redactor { return s.redactor }
+
+// MinimalEnvironment filters environ to allowlisted variable names, returning
+// sorted KEY=VALUE entries. Nothing is inherited unless explicitly allowlisted.
+func MinimalEnvironment(allowlist []string, environ []string) []string {
+	allowed := make(map[string]struct{}, len(allowlist))
+	for _, key := range allowlist {
+		if key == "" || strings.ContainsRune(key, '=') {
+			continue
+		}
+		allowed[key] = struct{}{}
+	}
+	values := make(map[string]string, len(allowed))
+	for _, entry := range environ {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if _, ok := allowed[key]; ok {
+			values[key] = value
+		}
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	result := make([]string, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, key+"="+values[key])
+	}
+	return result
+}
+
+// TrustEvidence is runtime/model/artifact trust evidence surfaced to a trust
+// provider. It is evidence only; trust decisions remain external.
+type TrustEvidence struct {
+	EvidenceID       string
+	IdentityRef      string
+	CredentialStatus string
+	Quarantined      bool
+	AttestationRef   *string
+	RevocationRef    *string
+	Provenance       engine.Provenance
+	UpdatedAt        time.Time
+}
+
+// TrustSignal is an externally supplied revocation/quarantine/credential/
+// identity/attestation update. The runtime records and surfaces it without
+// deciding policy.
+type TrustSignal struct {
+	Kind       string
+	Value      string
+	Ref        string
+	Reason     string
+	Provenance engine.Provenance
+	ObservedAt time.Time
+}
+
+const (
+	TrustSignalQuarantine       = "quarantine"
+	TrustSignalRevocation       = "revocation"
+	TrustSignalCredentialStatus = "credential_status" //nolint:gosec // signal kind name, not a credential
+	TrustSignalIdentity         = "identity"
+	TrustSignalAttestation      = "attestation"
+)
+
+// TrustBoundary holds configured/external trust evidence state.
+type TrustBoundary struct {
+	mu           sync.RWMutex
+	evidence     TrustEvidence
+	applied      bool
+	signals      []TrustSignal
+	lastObserved map[string]time.Time
+}
+
+// NewTrustBoundary constructs a trust boundary with optional base evidence.
+func NewTrustBoundary(base TrustEvidence) *TrustBoundary {
+	return &TrustBoundary{evidence: cloneTrustEvidence(base), lastObserved: make(map[string]time.Time)}
+}
+
+// ApplyExternalSignal records an external trust signal and updates evidence.
+// Signals are applied atomically: a rejected signal leaves evidence unchanged,
+// and an out-of-order (older ObservedAt) signal for the same kind is refused.
+func (t *TrustBoundary) ApplyExternalSignal(signal TrustSignal) error {
+	if signal.Kind == "" {
+		return errors.New("security: trust signal kind must not be empty")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := signal.ObservedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	orderKind := signal.Kind
+	if orderKind == TrustSignalRevocation || orderKind == TrustSignalCredentialStatus {
+		orderKind = TrustSignalCredentialStatus
+	}
+	if last, ok := t.lastObserved[orderKind]; ok && now.Before(last) {
+		return fmt.Errorf("security: stale %s trust signal observed at %s before %s", signal.Kind, now.Format(time.RFC3339Nano), last.Format(time.RFC3339Nano))
+	}
+	next := cloneTrustEvidence(t.evidence)
+	switch signal.Kind {
+	case TrustSignalQuarantine:
+		switch signal.Value {
+		case "true":
+			next.Quarantined = true
+		case "false":
+			next.Quarantined = false
+		default:
+			return fmt.Errorf("security: quarantine value %q must be true or false", signal.Value)
+		}
+	case TrustSignalRevocation:
+		if strings.TrimSpace(signal.Ref) == "" {
+			return errors.New("security: revocation signal requires ref")
+		}
+		next.CredentialStatus = "revoked"
+		next.RevocationRef = new(signal.Ref)
+	case TrustSignalCredentialStatus:
+		if strings.TrimSpace(signal.Value) == "" {
+			return errors.New("security: credential_status signal requires value")
+		}
+		if signal.Value == "revoked" {
+			if strings.TrimSpace(signal.Ref) == "" {
+				return errors.New("security: revoked credential_status requires ref")
+			}
+			next.RevocationRef = new(signal.Ref)
+		} else {
+			next.RevocationRef = nil
+		}
+		next.CredentialStatus = signal.Value
+	case TrustSignalIdentity:
+		if strings.TrimSpace(signal.Value) == "" {
+			return errors.New("security: identity signal requires value")
+		}
+		next.IdentityRef = signal.Value
+	case TrustSignalAttestation:
+		if strings.TrimSpace(signal.Ref) == "" {
+			return errors.New("security: attestation signal requires ref")
+		}
+		next.AttestationRef = new(signal.Ref)
+	default:
+		return fmt.Errorf("security: unknown trust signal kind %q", signal.Kind)
+	}
+	if !now.Before(next.UpdatedAt) {
+		next.UpdatedAt = now
+	}
+	t.evidence = next
+	if t.lastObserved == nil {
+		t.lastObserved = make(map[string]time.Time)
+	}
+	t.lastObserved[orderKind] = now
+	t.applied = true
+	t.signals = append(t.signals, signal)
+	if len(t.signals) > maxTrustSignals {
+		t.signals = slices.Clone(t.signals[len(t.signals)-maxTrustSignals:])
+	}
+	return nil
+}
+
+// Evidence returns the current trust evidence and whether any external signal
+// has been applied.
+func (t *TrustBoundary) Evidence() (TrustEvidence, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return cloneTrustEvidence(t.evidence), t.applied
+}
+
+// Signals returns applied external trust signals in order.
+func (t *TrustBoundary) Signals() []TrustSignal {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return slices.Clone(t.signals)
+}
+
+func cloneTrustEvidence(evidence TrustEvidence) TrustEvidence {
+	if evidence.AttestationRef != nil {
+		evidence.AttestationRef = new(*evidence.AttestationRef)
+	}
+	if evidence.RevocationRef != nil {
+		evidence.RevocationRef = new(*evidence.RevocationRef)
+	}
+	return evidence
+}

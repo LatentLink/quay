@@ -11,6 +11,7 @@ import (
 
 // LoadModel loads a registered model through its engine adapter.
 func (h *Host) LoadModel(ctx context.Context, id engine.ModelID) (engine.LoadResult, error) {
+	h.invalidateControlCapabilities()
 	if err := engine.ContextError(ctx, "load_model"); err != nil {
 		return engine.LoadResult{}, err
 	}
@@ -42,7 +43,7 @@ func (h *Host) loadModel(ctx context.Context, id engine.ModelID) (engine.LoadRes
 	}
 	result, err := entry.adapter.Load(ctx, request)
 	if err != nil {
-		return engine.LoadResult{}, engine.MapError("load_model", err)
+		return engine.LoadResult{}, h.mapError("load_model", err)
 	}
 	if err := result.Validate(); err != nil {
 		return engine.LoadResult{}, malformed("load_model", "invalid load result", err)
@@ -77,11 +78,16 @@ func (h *Host) loadModel(ctx context.Context, id engine.ModelID) (engine.LoadRes
 	stored.status = ModelStatusLoaded
 	h.handles[result.Handle] = id
 	h.mu.Unlock()
+	h.emit(TelemetryEvent{
+		EventType: "runtime_lifecycle", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{"action": "load_model", "model_id": string(id), "handle": string(result.Handle)},
+	})
 	return result, nil
 }
 
 // WarmUpModel warms a loaded model and marks it ready.
 func (h *Host) WarmUpModel(ctx context.Context, handle engine.ModelHandle) error {
+	h.invalidateControlCapabilities()
 	if err := engine.ContextError(ctx, "warmup_model"); err != nil {
 		return err
 	}
@@ -100,7 +106,7 @@ func (h *Host) warmUpModel(ctx context.Context, handle engine.ModelHandle) error
 			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
 	}
 	if err := entry.adapter.WarmUp(ctx, handle); err != nil {
-		return engine.MapError("warmup_model", err)
+		return h.mapError("warmup_model", err)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -110,11 +116,16 @@ func (h *Host) warmUpModel(ctx context.Context, handle engine.ModelHandle) error
 			fmt.Sprintf("model handle %q is no longer loaded", handle), engine.WithDetail("handle", string(handle)))
 	}
 	stored.status = ModelStatusReady
+	h.emit(TelemetryEvent{
+		EventType: "runtime_lifecycle", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{"action": "warmup_model", "model_id": string(id), "handle": string(handle)},
+	})
 	return nil
 }
 
 // UnloadModel unloads a loaded model and clears its handle.
 func (h *Host) UnloadModel(ctx context.Context, handle engine.ModelHandle) error {
+	h.invalidateControlCapabilities()
 	if err := engine.ContextError(ctx, "unload_model"); err != nil {
 		return err
 	}
@@ -130,7 +141,7 @@ func (h *Host) unloadModel(ctx context.Context, handle engine.ModelHandle) error
 			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
 	}
 	if err := entry.adapter.Unload(ctx, handle); err != nil {
-		return engine.MapError("unload_model", err)
+		return h.mapError("unload_model", err)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -139,11 +150,16 @@ func (h *Host) unloadModel(ctx context.Context, handle engine.ModelHandle) error
 		stored.status = ModelStatusUnloaded
 		delete(h.handles, handle)
 	}
+	h.emit(TelemetryEvent{
+		EventType: "runtime_lifecycle", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{"action": "unload_model", "model_id": string(id), "handle": string(handle)},
+	})
 	return nil
 }
 
 // RestartModel unloads, reloads, and warms a model after a crash/failure.
 func (h *Host) RestartModel(ctx context.Context, handle engine.ModelHandle) (engine.LoadResult, error) {
+	h.invalidateControlCapabilities()
 	if err := engine.ContextError(ctx, "restart_model"); err != nil {
 		return engine.LoadResult{}, err
 	}
@@ -164,11 +180,16 @@ func (h *Host) RestartModel(ctx context.Context, handle engine.ModelHandle) (eng
 	if err := h.warmUpModel(ctx, result.Handle); err != nil {
 		return result, err
 	}
+	h.emit(TelemetryEvent{
+		EventType: "runtime_lifecycle", Severity: "warning", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{"action": "restart_model", "model_id": string(id), "handle": string(result.Handle)},
+	})
 	return result, nil
 }
 
 // Health probes model health and updates lifecycle status.
 func (h *Host) Health(ctx context.Context, handle engine.ModelHandle) (engine.HealthReport, error) {
+	h.invalidateControlCapabilities()
 	if err := engine.ContextError(ctx, "health"); err != nil {
 		return engine.HealthReport{}, err
 	}
@@ -179,7 +200,15 @@ func (h *Host) Health(ctx context.Context, handle engine.ModelHandle) (engine.He
 	}
 	report, err := entry.adapter.Health(ctx, handle)
 	if err != nil {
-		return engine.HealthReport{}, engine.MapError("health", err)
+		return engine.HealthReport{}, h.mapError("health", err)
+	}
+	report.Reason = h.redactString(report.Reason)
+	if report.Details != nil {
+		details := make(map[string]string, len(report.Details))
+		for key, value := range report.Details {
+			details[key] = h.redactString(value)
+		}
+		report.Details = details
 	}
 	if err := report.Validate(); err != nil {
 		return engine.HealthReport{}, malformed("health", "invalid health report", err)
@@ -211,11 +240,20 @@ func (h *Host) Resources(ctx context.Context, handle engine.ModelHandle) (engine
 	}
 	report, err := entry.adapter.Resources(ctx, handle)
 	if err != nil {
-		return engine.ResourceReport{}, engine.MapError("resources", err)
+		return engine.ResourceReport{}, h.mapError("resources", err)
 	}
+	report.Reason = h.redactString(report.Reason)
 	if err := report.Validate(); err != nil {
 		return engine.ResourceReport{}, malformed("resources", "invalid resource report", err)
 	}
+	h.emit(TelemetryEvent{
+		EventType: "runtime_resource", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{
+			"usage_count": len(report.Usage), "device_count": len(report.Devices),
+			"degraded": report.Degraded, "reason": report.Reason,
+			"observed_at": report.ObservedAt.UTC().Format(time.RFC3339),
+		},
+	})
 	return report, nil
 }
 
@@ -243,7 +281,7 @@ func (h *Host) Watchdog(ctx context.Context, handle engine.ModelHandle, interval
 		}
 		select {
 		case <-ctx.Done():
-			return engine.MapError("watchdog", ctx.Err())
+			return h.mapError("watchdog", ctx.Err())
 		case <-ticker.C:
 		}
 	}

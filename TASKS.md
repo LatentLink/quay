@@ -11,42 +11,6 @@
 
 ## P3
 
-### Q4.1 — Control hooks, guarantee metadata, authority/mode/simulation boundaries
-
-- **ID:** `q4-control-authority`
-- **Tags:** m4, runtime, control, authority, simulation
-- **Milestone:** M4
-- **Details:** Implement control-hook mechanics and runtime-local control-message conventions for expectations/invariance properties, role/control targets, interventions, fallback/abort; publish guarantee metadata; wire Linkport `LocalControlPort`/`ControlMessage`, `SimulationProvider`, `AuthorityPort`/`ConstraintEvaluator`/`AuthorityGatePort`/`ModePort` boundaries; add human mission context/override/abort hooks; keep policy/ROE/control algorithms external.
-- **Files:** `runtime/` control/role/authority boundary subpackages, `adapters/driving/linkport/` control/simulation/authority wiring, tests
-- **Acceptance:** `RT-19`, `RT-21`–`RT-24`, `RT-36`, `RT-40`, `IF-08`, `IF-11`, `IF-12`; gate/mode/authority fail-closed negative tests; no policy/ROE/algorithm in Quay/Linkport; no direct effect execution from engine.
-- **Verification:** `go test -race ./...`; authority/mode/simulation negative tests; `task check`.
-- **Blocked by:** M2 gate; M3 gate
-- **Blocked:** —
-
-### Q4.2 — Telemetry/audit fan-in and DICE observability events
-
-- **ID:** `q4-telemetry-observability`
-- **Tags:** m4, runtime, telemetry, observability, evidence
-- **Milestone:** M4
-- **Details:** Implement one telemetry fan-in/correlation/visibility/redaction path (deciding fan-in `EventSink` implementation vs new southbound runtime-telemetry emission port), structured lifecycle/probe/generation/resource/queue/error/control/containment/recovery events, and DICE observables: steps/turns, role-coherence support, context diagnostics, attack/prompt/human provenance, diversity/novelty/agility, drift attribution, interaction depth, containment/recovery timelines; no ground-truth leakage. Remember endpoint `EventSink` direction (endpoint→sink), endpoint events hard-code `visibility=evaluator`, and endpoint retention is bounded (`RetentionLimit`, default 1024); Quay-emitted events set own visibility. Wire `EventSink`/audit behavior as decided.
-- **Files:** `runtime/` telemetry subpackages, `adapters/driving/linkport/` event wiring, tests/docs
-- **Acceptance:** `RT-30`–`RT-33`, `RT-39`, `RT-43`, `IF-06`, `IF-07` (resource/trust reports); one correlation/fan-in path; agent/evaluator separation negative tests; no duplicate emission; no operational-certification claim; retention/visibility behavior documented.
-- **Verification:** event-capture/redaction/visibility tests; `go test -race ./...`; `task check`.
-- **Blocked by:** M2 gate; M3 gate
-- **Blocked:** —
-
-### Q4.3 — Containment, secret boundary, and trust/quarantine evidence
-
-- **ID:** `q4-containment-trust`
-- **Tags:** m4, runtime, resilience, containment, trust, security
-- **Milestone:** M4
-- **Details:** Implement stop/cancel/session quarantine, containment/fallback events, incident/recovery timelines, per-session/engine/KV/memory/secret isolation evidence, “quarantine = no egress” handoff to composition/PASO, secret redaction/credential boundary/egress controls, minimal subprocess environment, no unattributed engine-log leakage, trust/quarantine/identity evidence to `TrustProvider`; account for Linkport’s partial `TrustEvidence.quarantined` enforcement (effectful commands with `identity_required` only, `TRUST_UNVERIFIED`) without treating it as full containment; document rogue mapping gap; route exclusion/policy external.
-- **Files:** `runtime/` containment/security/trust subpackages, `adapters/driving/linkport/` trust wiring, tests
-- **Acceptance:** `RT-26`–`RT-28`, `RT-42`, `RT-47`, `IF-07`, `IF-12`; negative tests for egress containment, in-flight cancel, secret redaction, isolation, minimal-env subprocess, engine-log attribution/leakage, cross-session recovery blast-radius reporting, trust refusal behavior; no trust/revocation policy in Quay; no silent fallback.
-- **Verification:** fault/containment/secret/trust tests; `go test -race ./...`; `task check`.
-- **Blocked by:** M2 gate; M3 gate; `q4-telemetry-observability` (events)
-- **Blocked:** —
-
 ### Q5.1 — Resource-aware scheduling, admission, backpressure, fallback/recovery
 
 - **ID:** `q5-scheduling-resources`

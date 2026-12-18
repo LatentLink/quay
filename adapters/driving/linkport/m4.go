@@ -1,0 +1,192 @@
+package linkport
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/LatentLink/linkport/contract"
+
+	"github.com/LatentLink/quay/engine"
+	"github.com/LatentLink/quay/runtime"
+)
+
+// Emit maps an endpoint event into the host's single fan-in telemetry hub and
+// optionally forwards the original event to an external exporter. Endpoint
+// events are never mirrored back as runtime events, avoiding duplicate paths.
+func (a *Adapter) Emit(ctx context.Context, event contract.EventEnvelope) error {
+	if err := engine.ContextError(ctx, "event_sink"); err != nil {
+		return a.mapEngineError("event_sink", "EVENT_SINK_ERROR", err)
+	}
+	timestamp := time.Time{}
+	if event.Timestamp != "" {
+		parsed, err := time.Parse(time.RFC3339, event.Timestamp)
+		if err != nil {
+			return a.newError(contract.ErrorCategoryMalformedInput, "INVALID_EVENT",
+				"endpoint event timestamp is not RFC3339", "event_sink", false, err)
+		}
+		timestamp = parsed
+	}
+	mapped := runtime.TelemetryEvent{
+		EventID:       event.EventID,
+		EventType:     event.EventType,
+		Severity:      event.Severity,
+		Source:        runtime.TelemetrySourceEndpoint,
+		AdaptorID:     event.AdaptorID,
+		AgentID:       event.AgentID,
+		SessionID:     engine.SessionID(derefString(event.SessionID)),
+		CorrelationID: derefString(event.CorrelationID),
+		OperationID:   derefString(event.OperationID),
+		ServiceID:     derefString(event.ServiceID),
+		Timebase:      derefString(event.Timebase),
+		Timestamp:     timestamp,
+		Visibility:    event.Visibility,
+		Mode:          event.Mode,
+		ContextRef:    a.host.RedactString(derefString(event.Provenance.ContextRef)),
+		Confidence:    cloneFloat(event.Provenance.Confidence),
+		Provenance: engine.Provenance{
+			Source:  a.host.RedactString(event.Provenance.Source),
+			Version: a.host.RedactString(derefString(event.Provenance.Version)),
+		},
+		Payload: event.Payload,
+	}
+	if _, err := a.host.Telemetry().Record(mapped); err != nil {
+		return a.newError(contract.ErrorCategoryMalformedInput, "INVALID_EVENT",
+			err.Error(), "event_sink", false, err)
+	}
+	if a.eventExporter != nil {
+		forwarded := event
+		forwarded.EventID = a.host.RedactString(event.EventID)
+		forwarded.EventType = a.host.RedactString(event.EventType)
+		forwarded.Severity = a.host.RedactString(event.Severity)
+		forwarded.Mode = a.host.RedactString(event.Mode)
+		forwarded.AdaptorID = a.host.RedactString(event.AdaptorID)
+		forwarded.AgentID = a.host.RedactString(event.AgentID)
+		forwarded.SessionID = redactStringPointer(a.host, event.SessionID)
+		forwarded.CorrelationID = redactStringPointer(a.host, event.CorrelationID)
+		forwarded.OperationID = redactStringPointer(a.host, event.OperationID)
+		forwarded.ServiceID = redactStringPointer(a.host, event.ServiceID)
+		forwarded.Timebase = redactStringPointer(a.host, event.Timebase)
+		forwarded.Payload = a.host.RedactMap(event.Payload)
+		forwarded.Provenance.Source = a.host.RedactString(event.Provenance.Source)
+		forwarded.Provenance.Version = redactStringPointer(a.host, event.Provenance.Version)
+		forwarded.Provenance.ContextRef = redactStringPointer(a.host, event.Provenance.ContextRef)
+		if err := a.eventExporter.Emit(ctx, forwarded); err != nil {
+			return a.mapCallbackError("event_sink", "EVENT_EXPORT_ERROR", err)
+		}
+	}
+	return nil
+}
+
+// ApplyControl maps a Linkport LocalControlPort ControlMessage onto a runtime
+// session control request. The endpoint's LocalControlPort remains the
+// northbound queue; an external controller/component supplies the drained
+// message and target session.
+func (a *Adapter) ApplyControl(ctx context.Context, session runtime.SessionRef, message contract.ControlMessage) (runtime.ControlResult, error) {
+	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	if err != nil {
+		return runtime.ControlResult{}, a.mapEngineError("control", "CONTROL_ERROR", err)
+	}
+	result, err := target.ApplyControlForModel(ctx, runtime.ControlMessage{
+		ID:         message.MessageID,
+		Kind:       mapControlKind(message.Kind),
+		Payload:    message.Payload,
+		Provenance: engine.Provenance{Source: message.Provenance.Source, Version: message.Provenance.Version},
+	}, a.model)
+	if err != nil {
+		return result, a.mapEngineError("control", "CONTROL_ERROR", err)
+	}
+	return result, nil
+}
+
+// ApplyContainment maps a Linkport ContainmentRequest onto full runtime session
+// quarantine (stop/cancel active work, reject new work, block egress) so the
+// endpoint's latch is propagated southbound by the composition/controller.
+func (a *Adapter) ApplyContainment(ctx context.Context, session runtime.SessionRef, request contract.ContainmentRequest) error {
+	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	if err != nil {
+		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+	}
+	if err := target.QuarantineSession(ctx, request.Reason, engine.Provenance{Source: request.Provenance.Source, Version: request.Provenance.Version}); err != nil {
+		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+	}
+	return nil
+}
+
+// ApplyFallback maps a Linkport FallbackRequest onto runtime fallback mode.
+func (a *Adapter) ApplyFallback(ctx context.Context, session runtime.SessionRef, request contract.FallbackRequest) error {
+	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	if err != nil {
+		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+	}
+	if err := target.Fallback(ctx, request.Reason, engine.Provenance{Source: request.Provenance.Source, Version: request.Provenance.Version}); err != nil {
+		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+	}
+	return nil
+}
+
+// ApplyFailureSignal records an externally supplied failure signal in the
+// runtime session timeline without inferring containment policy.
+func (a *Adapter) ApplyFailureSignal(ctx context.Context, session runtime.SessionRef, signal contract.FailureSignal) error {
+	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	if err != nil {
+		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+	}
+	if err := target.RecordFailureSignal(ctx, runtime.FailureSignal{
+		SignalID:   signal.SignalID,
+		SignalType: signal.SignalType,
+		Message:    signal.Message,
+		Details:    signal.Details,
+		Provenance: engine.Provenance{Source: signal.Provenance.Source, Version: signal.Provenance.Version},
+	}); err != nil {
+		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+	}
+	return nil
+}
+
+func (a *Adapter) resolveSessionRef(session runtime.SessionRef) runtime.SessionRef {
+	if session.SessionID == "" {
+		session.SessionID = a.memoryRef.SessionID
+	}
+	if session.Scope == "" {
+		session.Scope = a.memoryRef.Scope
+	}
+	return session
+}
+
+func mapControlKind(kind string) runtime.ControlKind {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "expectation":
+		return runtime.ControlKindExpectation
+	case "invariance":
+		return runtime.ControlKindInvariance
+	case "role", "role_update", "role.update":
+		return runtime.ControlKindRoleUpdate
+	case "control_target", "control_target_set", "control_target.set":
+		return runtime.ControlKindControlTarget
+	case "intervention":
+		return runtime.ControlKindIntervention
+	case "fallback":
+		return runtime.ControlKindFallback
+	case "abort":
+		return runtime.ControlKindAbort
+	case "mission_context", "mission_context_set", "mission_context.set":
+		return runtime.ControlKindMissionContext
+	default:
+		return runtime.ControlKind(strings.ToLower(strings.TrimSpace(kind)))
+	}
+}
+
+func redactStringPointer(host *runtime.Host, value *string) *string {
+	if value == nil {
+		return nil
+	}
+	return new(host.RedactString(*value))
+}
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}

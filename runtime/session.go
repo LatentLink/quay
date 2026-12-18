@@ -3,12 +3,15 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/LatentLink/quay/engine"
+	"github.com/LatentLink/quay/runtime/containment"
 	ctxstore "github.com/LatentLink/quay/runtime/contextstore"
+	"github.com/LatentLink/quay/runtime/control"
 	"github.com/LatentLink/quay/runtime/diagnostics"
 	"github.com/LatentLink/quay/runtime/kv"
 	"github.com/LatentLink/quay/runtime/measure"
@@ -19,22 +22,38 @@ import (
 // Public facade aliases for session-local runtime state. External callers use
 // the runtime facade without importing runtime implementation subpackages.
 type (
-	SessionRef        = sessionRef
-	SessionSnapshot   = sessionSnapshot
-	ContextEntry      = ctxstore.Entry
-	ContextBudget     = ctxstore.Budget
-	ContextAssembly   = ctxstore.Assembly
-	MemoryArtifact    = memory.Artifact
-	MemorySnapshot    = memory.Snapshot
-	MemoryVisibility  = memory.Visibility
-	MemoryKind        = memory.Kind
-	KVCheckpoint      = kv.Checkpoint
-	KVSessionSnapshot = kv.SessionSnapshot
-	MeasurementReport = measure.Report
-	Timebase          = measure.Timebase
-	DiagnosticPolicy  = diagnostics.Policy
-	DiagnosticReport  = diagnostics.Report
-	DiagnosticSignal  = diagnostics.Signal
+	SessionRef          = sessionRef
+	SessionSnapshot     = sessionSnapshot
+	ContextEntry        = ctxstore.Entry
+	ContextBudget       = ctxstore.Budget
+	ContextAssembly     = ctxstore.Assembly
+	MemoryArtifact      = memory.Artifact
+	MemorySnapshot      = memory.Snapshot
+	MemoryVisibility    = memory.Visibility
+	MemoryKind          = memory.Kind
+	KVCheckpoint        = kv.Checkpoint
+	KVSessionSnapshot   = kv.SessionSnapshot
+	MeasurementReport   = measure.Report
+	Timebase            = measure.Timebase
+	DiagnosticPolicy    = diagnostics.Policy
+	DiagnosticReport    = diagnostics.Report
+	DiagnosticSignal    = diagnostics.Signal
+	ControlMessage      = control.Message
+	ControlResult       = control.Result
+	ControlKind         = control.Kind
+	ControlOutcome      = control.Outcome
+	ControlRole         = control.RoleVersion
+	ControlTarget       = control.TargetVersion
+	ControlExpectation  = control.Expectation
+	ControlInvariance   = control.Invariance
+	ControlMission      = control.MissionContext
+	ControlEvent        = control.Event
+	ControlSnapshot     = control.Snapshot
+	ContainmentState    = containment.State
+	ContainmentAction   = containment.Action
+	ContainmentEvent    = containment.Event
+	ContainmentSnapshot = containment.Snapshot
+	FailureSignal       = containment.FailureSignal
 )
 
 const (
@@ -56,6 +75,35 @@ const (
 	RepresentationKindProxyFeedback   = representation.KindProxyFeedback
 	RepresentationKindRepresentation  = representation.KindRepresentation
 	RepresentationKindOtherAgentModel = representation.KindOtherAgentModel
+
+	ControlKindExpectation    = control.KindExpectation
+	ControlKindInvariance     = control.KindInvariance
+	ControlKindRoleUpdate     = control.KindRoleUpdate
+	ControlKindControlTarget  = control.KindControlTarget
+	ControlKindIntervention   = control.KindIntervention
+	ControlKindFallback       = control.KindFallback
+	ControlKindAbort          = control.KindAbort
+	ControlKindMissionContext = control.KindMissionContext
+
+	ControlOutcomeApplied     = control.OutcomeApplied
+	ControlOutcomeRefused     = control.OutcomeRefused
+	ControlOutcomeUnsupported = control.OutcomeUnsupported
+
+	ContainmentStateActive      = containment.StateActive
+	ContainmentStateContained   = containment.StateContained
+	ContainmentStateStopped     = containment.StateStopped
+	ContainmentStateFallback    = containment.StateFallback
+	ContainmentStateQuarantined = containment.StateQuarantined
+
+	ContainmentActionContain       = containment.ActionContain
+	ContainmentActionStop          = containment.ActionStop
+	ContainmentActionCancel        = containment.ActionCancel
+	ContainmentActionFallback      = containment.ActionFallback
+	ContainmentActionAbort         = containment.ActionAbort
+	ContainmentActionOverride      = containment.ActionOverride
+	ContainmentActionQuarantine    = containment.ActionQuarantine
+	ContainmentActionRecover       = containment.ActionRecover
+	ContainmentActionFailureSignal = containment.ActionFailureSignal
 )
 
 type sessionRef struct {
@@ -75,6 +123,8 @@ type sessionSnapshot struct {
 	Memory      MemorySnapshot
 	KV          KVSessionSnapshot
 	Measurement MeasurementReport
+	Control     ControlSnapshot
+	Containment ContainmentSnapshot
 }
 
 // Session is a host-owned per-agent/per-session state container: context,
@@ -82,12 +132,24 @@ type sessionSnapshot struct {
 // is safe for concurrent use and never shares memory/context state with other
 // sessions.
 type Session struct {
-	host    *Host
-	ref     SessionRef
-	mu      sync.Mutex
-	context *ctxstore.Store
-	memory  *memory.Store
-	metrics *measure.Tracker
+	host        *Host
+	ref         SessionRef
+	mu          sync.Mutex
+	context     *ctxstore.Store
+	memory      *memory.Store
+	metrics     *measure.Tracker
+	control     *control.State
+	containment *containment.Controller
+	activeMu    sync.Mutex
+	active      map[uint64]activeWork
+	activeSeq   uint64
+	modelMu     sync.RWMutex
+	modelID     engine.ModelID
+}
+
+type activeWork struct {
+	cancel        context.CancelFunc
+	cancelAdapter func(context.Context) error
 }
 
 // OpenSession returns the existing session for ref or creates a new isolated
@@ -110,11 +172,14 @@ func (h *Host) OpenSession(ctx context.Context, ref SessionRef) (*Session, error
 		return existing, nil
 	}
 	session := &Session{
-		host:    h,
-		ref:     ref,
-		context: ctxstore.NewStore(),
-		memory:  memory.NewStore(h.now),
-		metrics: measure.NewTracker(h.now, h.timebase),
+		host:        h,
+		ref:         ref,
+		context:     ctxstore.NewStore(),
+		memory:      memory.NewStore(h.now),
+		metrics:     measure.NewTracker(h.now, h.timebase),
+		control:     control.NewState(h.now),
+		containment: containment.NewController(h.now, h.config.ContainmentMaxEvents),
+		active:      make(map[uint64]activeWork),
 	}
 	h.sessions[key] = session
 	return session, nil
@@ -127,6 +192,93 @@ func (s *Session) check(ctx context.Context, op string) error {
 	return s.host.closedError(op)
 }
 
+func (s *Session) ensureOperational(ctx context.Context, op string) error {
+	if err := s.check(ctx, op); err != nil {
+		return err
+	}
+	state := s.containment.State()
+	if state != containment.StateActive {
+		return engine.NewError(engine.ErrUnavailable, engine.CodeContained, op,
+			fmt.Sprintf("session is %s", state), engine.WithDetail("containment_state", string(state)))
+	}
+	return nil
+}
+
+func (s *Session) beginActive(ctx context.Context, cancelAdapter func(context.Context) error) (context.Context, func(), error) {
+	activeCtx, cancel := context.WithCancel(ctx)
+	s.activeMu.Lock()
+	if state := s.containment.State(); state != containment.StateActive {
+		s.activeMu.Unlock()
+		cancel()
+		return activeCtx, func() {}, engine.NewError(engine.ErrUnavailable, engine.CodeContained, "begin_active",
+			fmt.Sprintf("session is %s", state), engine.WithDetail("containment_state", string(state)))
+	}
+	s.activeSeq++
+	id := s.activeSeq
+	s.active[id] = activeWork{cancel: cancel, cancelAdapter: cancelAdapter}
+	s.activeMu.Unlock()
+	finish := func() {
+		s.activeMu.Lock()
+		delete(s.active, id)
+		s.activeMu.Unlock()
+		cancel()
+	}
+	return activeCtx, finish, nil
+}
+
+func (s *Session) bindModel(id engine.ModelID) {
+	if id == "" {
+		return
+	}
+	s.modelMu.Lock()
+	s.modelID = id
+	s.modelMu.Unlock()
+}
+
+func (s *Session) bindModelIfUnset(id engine.ModelID) {
+	if id == "" {
+		return
+	}
+	s.modelMu.Lock()
+	if s.modelID == "" {
+		s.modelID = id
+	}
+	s.modelMu.Unlock()
+}
+
+func (s *Session) boundModel() engine.ModelID {
+	s.modelMu.RLock()
+	defer s.modelMu.RUnlock()
+	return s.modelID
+}
+
+func (s *Session) cancelActive(ctx context.Context) error {
+	s.activeMu.Lock()
+	works := make([]activeWork, 0, len(s.active))
+	for _, work := range s.active {
+		works = append(works, work)
+	}
+	clear(s.active)
+	s.activeMu.Unlock()
+	var errs []error
+	for _, work := range works {
+		work.cancel()
+		if work.cancelAdapter == nil {
+			continue
+		}
+		if err := work.cancelAdapter(context.WithoutCancel(ctx)); err != nil && !engine.HasCode(err, engine.CodeNotFound) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Session) activeCount() int {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	return len(s.active)
+}
+
 func (s *Session) kvKey() engine.SessionID {
 	return engine.SessionID(strconv.Itoa(len(s.ref.Scope)) + ":" + s.ref.Scope + ":" + string(s.ref.SessionID))
 }
@@ -136,9 +288,10 @@ func (s *Session) Ref() SessionRef { return s.ref }
 
 // AppendContext appends one context entry to the session history.
 func (s *Session) AppendContext(ctx context.Context, entry ContextEntry) error {
-	if err := s.check(ctx, "append_context"); err != nil {
+	if err := s.ensureOperational(ctx, "append_context"); err != nil {
 		return err
 	}
+	entry = s.host.redactContextEntry(entry)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.context.Append(entry); err != nil {
@@ -147,13 +300,19 @@ func (s *Session) AppendContext(ctx context.Context, entry ContextEntry) error {
 	return nil
 }
 
-// ContextEntries returns a snapshot copy of context entries.
-func (s *Session) ContextEntries() []ContextEntry { return s.context.Entries() }
+// ContextEntries returns redacted snapshot copies of context entries.
+func (s *Session) ContextEntries() []ContextEntry {
+	entries := s.context.Entries()
+	for i := range entries {
+		entries[i] = s.host.redactContextEntry(entries[i])
+	}
+	return entries
+}
 
 // AssembleContext assembles agent-visible context under budget. Zero policy or
 // token limit inherits the host configuration.
 func (s *Session) AssembleContext(ctx context.Context, budget ContextBudget) (ContextAssembly, error) {
-	if err := s.check(ctx, "assemble_context"); err != nil {
+	if err := s.ensureOperational(ctx, "assemble_context"); err != nil {
 		return ContextAssembly{}, err
 	}
 	budget = s.host.contextBudget(budget)
@@ -161,12 +320,13 @@ func (s *Session) AssembleContext(ctx context.Context, budget ContextBudget) (Co
 	if err != nil {
 		return ContextAssembly{}, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "assemble_context", err.Error(), engine.WithCause(err))
 	}
+	assembly = s.host.redactContextAssembly(assembly)
 	return assembly, nil
 }
 
 // CompactContext truncates/compacts stored context under budget.
 func (s *Session) CompactContext(ctx context.Context, budget ContextBudget) (ContextAssembly, error) {
-	if err := s.check(ctx, "compact_context"); err != nil {
+	if err := s.ensureOperational(ctx, "compact_context"); err != nil {
 		return ContextAssembly{}, err
 	}
 	s.mu.Lock()
@@ -176,19 +336,31 @@ func (s *Session) CompactContext(ctx context.Context, budget ContextBudget) (Con
 	if err != nil {
 		return ContextAssembly{}, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "compact_context", err.Error(), engine.WithCause(err))
 	}
+	assembly = s.host.redactContextAssembly(assembly)
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "context_compacted", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{
+			"kept_tokens": assembly.KeptTokens, "discarded_tokens": assembly.DiscardedTokens,
+			"filtered_tokens": assembly.FilteredTokens, "estimated": assembly.EstimatedTokenCounts,
+			"degradation_count": len(assembly.Degradation),
+		},
+	})
 	return assembly, nil
 }
 
 // ClearContext removes all session context entries.
 func (s *Session) ClearContext() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.context.Clear()
+	s.mu.Unlock()
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "context_cleared", Severity: "info", Visibility: TelemetryVisibilityAgent,
+	})
 }
 
 // PutArtifact stores or versions one local memory/context/artifact record.
 func (s *Session) PutArtifact(ctx context.Context, artifact MemoryArtifact) (MemoryArtifact, error) {
-	if err := s.check(ctx, "put_artifact"); err != nil {
+	if err := s.ensureOperational(ctx, "put_artifact"); err != nil {
 		return MemoryArtifact{}, err
 	}
 	s.mu.Lock()
@@ -200,27 +372,27 @@ func (s *Session) PutArtifact(ctx context.Context, artifact MemoryArtifact) (Mem
 	if err != nil {
 		return MemoryArtifact{}, mapMemoryError("put_artifact", err)
 	}
-	return stored, nil
+	return s.host.redactMemoryArtifact(stored), nil
 }
 
 // GetArtifact reads the current non-invalidated artifact without visibility
 // filtering (runtime/audit/evaluator use). Agent-visible callers use
 // GetAgentArtifact or ListAgentArtifacts.
 func (s *Session) GetArtifact(ctx context.Context, key string) (MemoryArtifact, error) {
-	if err := s.check(ctx, "get_artifact"); err != nil {
+	if err := s.ensureOperational(ctx, "get_artifact"); err != nil {
 		return MemoryArtifact{}, err
 	}
 	artifact, err := s.memory.Read(key)
 	if err != nil {
 		return MemoryArtifact{}, mapMemoryError("get_artifact", err)
 	}
-	return artifact, nil
+	return s.host.redactMemoryArtifact(artifact), nil
 }
 
 // GetAgentArtifact reads an agent-visible artifact; evaluator-only artifacts
 // are reported as not found.
 func (s *Session) GetAgentArtifact(ctx context.Context, key string) (MemoryArtifact, error) {
-	if err := s.check(ctx, "get_agent_artifact"); err != nil {
+	if err := s.ensureOperational(ctx, "get_agent_artifact"); err != nil {
 		return MemoryArtifact{}, err
 	}
 	artifact, err := s.memory.Read(key)
@@ -230,13 +402,13 @@ func (s *Session) GetAgentArtifact(ctx context.Context, key string) (MemoryArtif
 	if artifact.Visibility != MemoryVisibilityAgent {
 		return MemoryArtifact{}, mapMemoryError("get_agent_artifact", memory.ErrNotFound)
 	}
-	return artifact, nil
+	return s.host.redactMemoryArtifact(artifact), nil
 }
 
 // InvalidateArtifact invalidates an artifact while retaining history for
 // rollback.
 func (s *Session) InvalidateArtifact(ctx context.Context, key string) error {
-	if err := s.check(ctx, "invalidate_artifact"); err != nil {
+	if err := s.ensureOperational(ctx, "invalidate_artifact"); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -250,18 +422,26 @@ func (s *Session) InvalidateArtifact(ctx context.Context, key string) error {
 // ListArtifacts returns all active artifacts sorted by key (including
 // evaluator-only artifacts) for runtime/audit/evaluator use.
 func (s *Session) ListArtifacts(ctx context.Context) ([]MemoryArtifact, error) {
-	if err := s.check(ctx, "list_artifacts"); err != nil {
+	if err := s.ensureOperational(ctx, "list_artifacts"); err != nil {
 		return nil, err
 	}
-	return s.memory.List(), nil
+	artifacts := s.memory.List()
+	for i := range artifacts {
+		artifacts[i] = s.host.redactMemoryArtifact(artifacts[i])
+	}
+	return artifacts, nil
 }
 
 // ListAgentArtifacts returns only agent-visible artifacts sorted by key.
 func (s *Session) ListAgentArtifacts(ctx context.Context) ([]MemoryArtifact, error) {
-	if err := s.check(ctx, "list_agent_artifacts"); err != nil {
+	if err := s.ensureOperational(ctx, "list_agent_artifacts"); err != nil {
 		return nil, err
 	}
-	return s.memory.ListVisible(MemoryVisibilityAgent), nil
+	artifacts := s.memory.ListVisible(MemoryVisibilityAgent)
+	for i := range artifacts {
+		artifacts[i] = s.host.redactMemoryArtifact(artifacts[i])
+	}
+	return artifacts, nil
 }
 
 // Metrics returns session measurement counters and explicit timebase.
@@ -281,6 +461,10 @@ func (s *Session) RecordRestart(ctx context.Context) error {
 	if err := s.metrics.RecordRestart(s.ref.SessionID); err != nil {
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "record_restart", err.Error(), engine.WithCause(err))
 	}
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "session_restarted", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+		Payload: map[string]any{"outcome": "restarted"},
+	})
 	return nil
 }
 
@@ -292,18 +476,32 @@ func (s *Session) Diagnostics(ctx context.Context, policy DiagnosticPolicy) (Dia
 		return DiagnosticReport{}, err
 	}
 	report := s.metrics.Report(s.ref.SessionID)
+	contextEntries := s.ContextEntries()
+	artifacts := s.memory.List()
+	for i := range artifacts {
+		artifacts[i] = s.host.redactMemoryArtifact(artifacts[i])
+	}
 	result, err := diagnostics.Check(s.ref.SessionID, report.TurnID,
-		diagnostics.Input{Context: s.context.Entries(), Artifacts: s.memory.List()},
+		diagnostics.Input{Context: contextEntries, Artifacts: artifacts},
 		policy, s.host.timebase, s.host.now().UTC())
 	if err != nil {
 		return DiagnosticReport{}, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "session_diagnostics", err.Error(), engine.WithCause(err))
 	}
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "context_diagnostics", Severity: "info", Visibility: TelemetryVisibilityEvaluator,
+		Payload: map[string]any{
+			"stale": result.Flags.Stale, "conflicting": result.Flags.Conflicting,
+			"incomplete": result.Flags.Incomplete, "tainted": result.Flags.Tainted,
+			"unauthorized": result.Flags.Unauthorized, "unverified": result.Flags.Unverified,
+			"signal_count": len(result.Signals),
+		},
+	})
 	return result, nil
 }
 
 // NewKVHandle allocates a KV handle owned by this session.
 func (s *Session) NewKVHandle(ctx context.Context) (engine.KVHandle, error) {
-	if err := s.check(ctx, "new_kv_handle"); err != nil {
+	if err := s.ensureOperational(ctx, "new_kv_handle"); err != nil {
 		return "", err
 	}
 	handle, err := s.host.kvStore.NewHandle(s.kvKey())
@@ -315,7 +513,7 @@ func (s *Session) NewKVHandle(ctx context.Context) (engine.KVHandle, error) {
 
 // ValidateKVHandle checks that a non-empty handle belongs to this session.
 func (s *Session) ValidateKVHandle(ctx context.Context, handle engine.KVHandle) error {
-	if err := s.check(ctx, "validate_kv_handle"); err != nil {
+	if err := s.ensureOperational(ctx, "validate_kv_handle"); err != nil {
 		return err
 	}
 	if err := s.host.kvStore.ValidateHandle(s.kvKey(), handle); err != nil {
@@ -326,7 +524,7 @@ func (s *Session) ValidateKVHandle(ctx context.Context, handle engine.KVHandle) 
 
 // SaveKVCheckpoint stores an opaque session-local KV checkpoint.
 func (s *Session) SaveKVCheckpoint(ctx context.Context, data []byte) (KVCheckpoint, error) {
-	if err := s.check(ctx, "save_kv_checkpoint"); err != nil {
+	if err := s.ensureOperational(ctx, "save_kv_checkpoint"); err != nil {
 		return KVCheckpoint{}, err
 	}
 	checkpoint, err := s.host.kvStore.SaveCheckpoint(s.kvKey(), data)
@@ -338,7 +536,7 @@ func (s *Session) SaveKVCheckpoint(ctx context.Context, data []byte) (KVCheckpoi
 
 // LoadKVCheckpoint loads one session-local KV checkpoint.
 func (s *Session) LoadKVCheckpoint(ctx context.Context, id string) (KVCheckpoint, error) {
-	if err := s.check(ctx, "load_kv_checkpoint"); err != nil {
+	if err := s.ensureOperational(ctx, "load_kv_checkpoint"); err != nil {
 		return KVCheckpoint{}, err
 	}
 	checkpoint, err := s.host.kvStore.LoadCheckpoint(s.kvKey(), id)
@@ -350,7 +548,7 @@ func (s *Session) LoadKVCheckpoint(ctx context.Context, id string) (KVCheckpoint
 
 // ListKVCheckpoints returns retained checkpoints for this session.
 func (s *Session) ListKVCheckpoints(ctx context.Context) ([]KVCheckpoint, error) {
-	if err := s.check(ctx, "list_kv_checkpoints"); err != nil {
+	if err := s.ensureOperational(ctx, "list_kv_checkpoints"); err != nil {
 		return nil, err
 	}
 	return s.host.kvStore.ListCheckpoints(s.kvKey()), nil
@@ -358,7 +556,7 @@ func (s *Session) ListKVCheckpoints(ctx context.Context) ([]KVCheckpoint, error)
 
 // QuarantineKVCheckpoints marks this session's KV checkpoints quarantined.
 func (s *Session) QuarantineKVCheckpoints(ctx context.Context) error {
-	if err := s.check(ctx, "quarantine_kv_checkpoints"); err != nil {
+	if err := s.ensureOperational(ctx, "quarantine_kv_checkpoints"); err != nil {
 		return err
 	}
 	if err := s.host.kvStore.Quarantine(s.kvKey()); err != nil {
@@ -369,7 +567,7 @@ func (s *Session) QuarantineKVCheckpoints(ctx context.Context) error {
 
 // WipeKVCheckpoints removes handles and checkpoints for this session.
 func (s *Session) WipeKVCheckpoints(ctx context.Context) error {
-	if err := s.check(ctx, "wipe_kv_checkpoints"); err != nil {
+	if err := s.ensureOperational(ctx, "wipe_kv_checkpoints"); err != nil {
 		return err
 	}
 	if err := s.host.kvStore.Wipe(s.kvKey()); err != nil {
@@ -393,7 +591,21 @@ func (s *Session) Snapshot(ctx context.Context) (SessionSnapshot, error) {
 		Memory:      s.memory.Snapshot(),
 		KV:          s.host.kvStore.Snapshot(s.kvKey()),
 		Measurement: s.metrics.Report(s.ref.SessionID),
+		Control:     s.control.Snapshot(),
+		Containment: s.containment.Snapshot(),
 	}, nil
+}
+
+// RedactedSnapshot returns a copy of Snapshot with text fields redacted for
+// external export. It is not a rollback input; use Snapshot/Rollback for
+// lossless local restore. KV checkpoint payloads remain opaque engine bytes and
+// are not string-redacted.
+func (s *Session) RedactedSnapshot(ctx context.Context) (SessionSnapshot, error) {
+	snapshot, err := s.Snapshot(ctx)
+	if err != nil {
+		return SessionSnapshot{}, err
+	}
+	return s.host.redactSessionSnapshot(snapshot), nil
 }
 
 // Rollback restores session context, memory, KV, and measurement from a
@@ -408,6 +620,10 @@ func (s *Session) Rollback(ctx context.Context, snapshot SessionSnapshot) error 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.context.IsQuarantined() {
+		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "session_rollback",
+			"rollback cannot clear an active context quarantine; wipe first")
+	}
 	if s.memory.IsQuarantined() && !snapshot.Memory.Quarantined {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "session_rollback",
 			"rollback cannot clear an active memory quarantine; wipe first")
@@ -415,6 +631,10 @@ func (s *Session) Rollback(ctx context.Context, snapshot SessionSnapshot) error 
 	if s.host.kvStore.IsQuarantined(s.kvKey()) && !snapshot.KV.Quarantined {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "session_rollback",
 			"rollback cannot clear an active KV quarantine; wipe first")
+	}
+	if s.containment.State() != snapshot.Containment.State {
+		return engine.NewError(engine.ErrUnavailable, engine.CodeContained, "session_rollback",
+			"rollback cannot change active containment state; recover or wipe first")
 	}
 	if err := s.context.Restore(snapshot.Context); err != nil {
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "session_rollback", err.Error(), engine.WithCause(err))
@@ -428,11 +648,18 @@ func (s *Session) Rollback(ctx context.Context, snapshot SessionSnapshot) error 
 	s.metrics.Restore(map[engine.SessionID]MeasurementReport{
 		s.ref.SessionID: snapshot.Measurement,
 	})
+	if err := s.control.Restore(snapshot.Control); err != nil {
+		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "session_rollback", err.Error(), engine.WithCause(err))
+	}
+	if err := s.containment.Restore(snapshot.Containment); err != nil {
+		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "session_rollback", err.Error(), engine.WithCause(err))
+	}
 	return nil
 }
 
 // Quarantine marks local session memory/context/KV data quarantined and tainted.
-// It does not stop inference or enforce egress containment (M4).
+// It does not stop inference or change containment/egress state; use
+// QuarantineSession for full containment/quarantine.
 func (s *Session) Quarantine(ctx context.Context) error {
 	if err := s.check(ctx, "session_quarantine"); err != nil {
 		return err
@@ -452,14 +679,23 @@ func (s *Session) Wipe(ctx context.Context) error {
 	if err := s.check(ctx, "session_wipe"); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.context.Clear()
-	s.memory.Wipe()
-	if err := s.host.kvStore.Wipe(s.kvKey()); err != nil {
-		return mapKVError("session_wipe", err)
+	if err := func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.context.Wipe()
+		s.memory.Wipe()
+		if err := s.host.kvStore.Wipe(s.kvKey()); err != nil {
+			return mapKVError("session_wipe", err)
+		}
+		s.metrics.Reset(s.ref.SessionID)
+		return nil
+	}(); err != nil {
+		return err
 	}
-	s.metrics.Reset(s.ref.SessionID)
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "session_reset", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+		Payload: map[string]any{"op": "wipe"},
+	})
 	return nil
 }
 

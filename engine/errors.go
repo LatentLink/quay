@@ -42,6 +42,7 @@ const (
 	CodeDeepHookUnavailable  = "DEEP_HOOK_UNAVAILABLE"
 	CodeUndeclaredCapability = "UNDECLARED_CAPABILITY"
 	CodeInvalidProbeResult   = "INVALID_PROBE_RESULT"
+	CodeContained            = "CONTAINED"
 )
 
 // Valid reports whether k is a known structured error kind.

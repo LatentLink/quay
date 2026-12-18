@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LatentLink/quay/engine"
 	"github.com/LatentLink/quay/runtime/kv"
 	"github.com/LatentLink/quay/runtime/measure"
+	"github.com/LatentLink/quay/runtime/security"
+	"github.com/LatentLink/quay/runtime/telemetry"
 )
 
 // ModelStatus is the lifecycle state of a registered model.
@@ -36,28 +39,36 @@ type modelEntry struct {
 // Host is a runtime instance. Each Host owns its own registry, lifecycle,
 // handles, and configuration; there is no package-global mutable state.
 type Host struct {
-	mu          sync.RWMutex
-	lifecycleMu sync.Mutex
-	config      Config
-	effective   EffectiveConfig
-	now         func() time.Time
-	timebase    measure.Timebase
-	kvStore     *kv.Store
-	closed      bool
-	models      map[engine.ModelID]*modelEntry
-	handles     map[engine.ModelHandle]engine.ModelID
-	sessionsMu  sync.Mutex
-	sessions    map[sessionKey]*Session
+	mu               sync.RWMutex
+	lifecycleMu      sync.Mutex
+	config           Config
+	effective        EffectiveConfig
+	now              func() time.Time
+	timebase         measure.Timebase
+	kvStore          *kv.Store
+	redactor         *security.Redactor
+	secrets          *security.SecretBoundary
+	telemetry        *telemetry.Hub
+	trust            *security.TrustBoundary
+	telemetryDropped atomic.Uint64
+	controlCapMu     sync.RWMutex
+	steeringCache    map[string]bool
+	closed           bool
+	models           map[engine.ModelID]*modelEntry
+	handles          map[engine.ModelHandle]engine.ModelID
+	sessionsMu       sync.Mutex
+	sessions         map[sessionKey]*Session
 }
 
 // NewHost constructs a runtime host with explicit options.
 func NewHost(opts ...Option) (*Host, error) {
 	h := &Host{
-		config:   normalizeConfig(DefaultConfig()),
-		now:      time.Now,
-		models:   make(map[engine.ModelID]*modelEntry),
-		handles:  make(map[engine.ModelHandle]engine.ModelID),
-		sessions: make(map[sessionKey]*Session),
+		config:        normalizeConfig(DefaultConfig()),
+		now:           time.Now,
+		models:        make(map[engine.ModelID]*modelEntry),
+		handles:       make(map[engine.ModelHandle]engine.ModelID),
+		sessions:      make(map[sessionKey]*Session),
+		steeringCache: make(map[string]bool),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -80,6 +91,10 @@ func NewHost(opts ...Option) (*Host, error) {
 		return nil, err
 	}
 	h.kvStore = store
+	h.secrets = security.NewSecretBoundary()
+	h.redactor = h.secrets.Redactor()
+	h.telemetry = telemetry.NewHub(now, h.timebase.ID, h.config.TelemetryRetention, h.redactor)
+	h.trust = security.NewTrustBoundary(security.TrustEvidence{})
 	return h, nil
 }
 
@@ -103,13 +118,13 @@ func (h *Host) RegisterModel(ctx context.Context, adapter engine.Engine, descrip
 	normalized := cloneDescriptor(descriptor)
 	info, err := adapter.Info(ctx)
 	if err != nil {
-		return engine.MapError("register_model", err)
+		return h.mapError("register_model", err)
 	}
 	if err := info.Validate(); err != nil {
 		return malformed("register_model", "invalid engine info", err)
 	}
 	if err := adapter.Validate(ctx, cloneDescriptor(normalized)); err != nil {
-		return engine.MapError("register_model", err)
+		return h.mapError("register_model", err)
 	}
 
 	h.mu.Lock()
@@ -124,6 +139,13 @@ func (h *Host) RegisterModel(ctx context.Context, adapter engine.Engine, descrip
 		info:       info,
 		status:     ModelStatusRegistered,
 	}
+	h.emit(TelemetryEvent{
+		EventType: "runtime_lifecycle", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{
+			"action": "register_model", "model_id": string(descriptor.ID),
+			"version": descriptor.Version, "profile": string(descriptor.Profile),
+		},
+	})
 	return nil
 }
 
@@ -189,16 +211,21 @@ func (h *Host) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	h.closed = true
+	h.invalidateControlCapabilities()
 	adapters := make([]engine.Engine, 0, len(h.models))
 	for _, entry := range h.models {
 		adapters = append(adapters, entry.adapter)
 	}
 	h.mu.Unlock()
+	h.emit(TelemetryEvent{
+		EventType: "runtime_lifecycle", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{"action": "shutdown", "model_count": len(adapters)},
+	})
 
 	var errs []error
 	for _, adapter := range adapters {
 		if err := adapter.Shutdown(ctx); err != nil {
-			errs = append(errs, engine.MapError("shutdown", err))
+			errs = append(errs, h.mapError("shutdown", err))
 		}
 	}
 	if len(errs) == 0 {

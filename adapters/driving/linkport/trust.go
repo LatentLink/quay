@@ -41,15 +41,38 @@ func (a *Adapter) buildTrustEvidence() (contract.TrustEvidence, error) {
 	if credentialStatus == "" {
 		credentialStatus = contract.CredentialStatusUnknown
 	}
+	quarantined := a.trust.Quarantined
+	attestationRef := cloneString(a.trust.AttestationRef)
+	revocationRef := cloneString(a.trust.RevocationRef)
+	if runtimeEvidence, applied := a.host.TrustEvidence(); applied {
+		if runtimeEvidence.EvidenceID != "" {
+			evidenceID = runtimeEvidence.EvidenceID
+		}
+		if runtimeEvidence.IdentityRef != "" {
+			identityRef = runtimeEvidence.IdentityRef
+		}
+		if runtimeEvidence.CredentialStatus != "" {
+			credentialStatus = runtimeEvidence.CredentialStatus
+			if runtimeEvidence.RevocationRef != nil {
+				revocationRef = cloneString(runtimeEvidence.RevocationRef)
+			} else if credentialStatus != contract.CredentialStatusRevoked {
+				revocationRef = nil
+			}
+		}
+		quarantined = quarantined || runtimeEvidence.Quarantined
+		if runtimeEvidence.AttestationRef != nil {
+			attestationRef = cloneString(runtimeEvidence.AttestationRef)
+		}
+	}
 	evidence := contract.TrustEvidence{
 		SchemaVersion:    contract.DefaultSchemaVersion,
 		ContractVersion:  contract.DefaultContractVersion,
 		EvidenceID:       evidenceID,
 		IdentityRef:      identityRef,
 		CredentialStatus: credentialStatus,
-		Quarantined:      a.trust.Quarantined,
-		AttestationRef:   cloneString(a.trust.AttestationRef),
-		RevocationRef:    cloneString(a.trust.RevocationRef),
+		Quarantined:      quarantined,
+		AttestationRef:   attestationRef,
+		RevocationRef:    revocationRef,
 		Provenance: contract.TrustEvidenceProvenance{
 			Source:  a.source,
 			Version: new(a.version),

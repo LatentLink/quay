@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +22,7 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (en
 	if err := request.Validate(); err != nil {
 		return engine.GenerationResult{}, err
 	}
+	request = h.redactGenerateRequest(request)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return engine.GenerationResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "generate",
@@ -32,6 +35,9 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (en
 	if err != nil {
 		return engine.GenerationResult{}, err
 	}
+	if err := session.ensureOperational(ctx, "generate"); err != nil {
+		return engine.GenerationResult{}, err
+	}
 	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
 		return engine.GenerationResult{}, err
 	}
@@ -40,34 +46,113 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (en
 		return engine.GenerationResult{}, err
 	}
 	request.Session.TurnID = turnID
-	result, err := entry.adapter.Generate(ctx, request)
+	session.bindModelIfUnset(entry.descriptor.ID)
+	activeCtx, finishActive, err := session.beginActive(ctx, func(c context.Context) error {
+		return entry.adapter.Cancel(c, engine.CancelRequest{
+			RequestID: request.RequestID, ModelHandle: request.ModelHandle,
+			SessionID: request.Session.SessionID, TurnID: turnID, Reason: "containment",
+		})
+	})
 	if err != nil {
-		mapped := engine.MapError("generate", err)
+		session.finishStep(turnID, measure.OutcomeError, errorCode(err))
+		session.emitGenerationOutcome("generation_error", err, request.RequestID, turnID, request.Provenance, nil)
+		return engine.GenerationResult{}, err
+	}
+	defer finishActive()
+	session.emitSessionTelemetry(TelemetryEvent{
+		EventType: "generation_started", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		RequestID: request.RequestID, TurnID: turnID, Provenance: request.Provenance,
+		Payload: map[string]any{
+			"model_id": entry.descriptor.ID, "temperature": request.Config.Temperature,
+			"top_p": request.Config.TopP, "top_k": request.Config.TopK, "max_tokens": request.Config.MaxTokens,
+			"seed_present": request.Config.Seed != nil,
+		},
+	})
+	result, err := entry.adapter.Generate(activeCtx, request)
+	if err != nil {
+		mapped := h.redactEngineError(engine.MapError("generate", err))
 		session.finishStep(turnID, outcomeForError(mapped), errorCode(mapped))
+		session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
 		return engine.GenerationResult{}, mapped
 	}
 	if err := result.Validate(); err != nil {
-		mapped := malformed("generate", "invalid generation result", err)
+		mapped := h.redactEngineError(malformed("generate", "invalid generation result", err))
 		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
 		return engine.GenerationResult{}, mapped
 	}
 	if result.RequestID != request.RequestID || result.ModelHandle != request.ModelHandle {
-		mapped := malformed("generate", "generation result identity does not match request", nil)
+		mapped := h.redactEngineError(malformed("generate", "generation result identity does not match request", nil))
 		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
 		return engine.GenerationResult{}, mapped
 	}
 	if result.SessionID != request.Session.SessionID || result.TurnID != request.Session.TurnID {
-		mapped := malformed("generate", "generation result session/turn does not match request", nil)
+		mapped := h.redactEngineError(malformed("generate", "generation result session/turn does not match request", nil))
 		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
 		return engine.GenerationResult{}, mapped
 	}
 	if result.Stats.Applied.ModelID != entry.descriptor.ID || result.Stats.Applied.ModelVersion != entry.descriptor.Version {
-		mapped := malformed("generate", "generation result model version does not match registered model", nil)
+		mapped := h.redactEngineError(malformed("generate", "generation result model version does not match registered model", nil))
 		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
 		return engine.GenerationResult{}, mapped
 	}
+	result.Output = h.redactString(result.Output)
+	result.Provenance = h.redactProvenance(result.Provenance)
+	for i := range result.Tokens {
+		result.Tokens[i].Text = h.redactString(result.Tokens[i].Text)
+	}
 	session.finishStep(turnID, measure.OutcomeCompleted, "")
+	session.emitGenerationOutcome("generation_completed", nil, request.RequestID, turnID, request.Provenance, &result)
 	return result, nil
+}
+
+func (s *Session) emitGenerationOutcome(eventType string, err error, requestID engine.RequestID, turnID engine.TurnID, provenance engine.Provenance, result *engine.GenerationResult) {
+	payload := map[string]any{}
+	severity := "info"
+	if err != nil {
+		severity = "error"
+		if code := errorCode(err); code != "" {
+			payload["error_code"] = code
+		}
+		payload["outcome"] = string(outcomeForError(err))
+	}
+	if result != nil {
+		payload["finish_reason"] = string(result.FinishReason)
+		payload["input_tokens"] = result.Stats.Usage.InputTokens
+		payload["output_tokens"] = result.Stats.Usage.OutputTokens
+		payload["total_tokens"] = result.Stats.Usage.TotalTokens
+		payload["usage_estimated"] = result.Stats.Usage.Estimated
+		payload["cache_hit"] = result.Stats.Cache.PromptCacheHit
+		payload["cache_reused_tokens"] = result.Stats.Cache.PromptCacheReusedTokens
+		payload["degradation_count"] = len(result.Stats.Degradation)
+		payload["context_window"] = result.Stats.Applied.ContextWindow
+		payload["model_id"] = result.Stats.Applied.ModelID
+		payload["model_version"] = result.Stats.Applied.ModelVersion
+		payload["engine_version"] = result.Stats.Applied.EngineVersion
+		payload["response_token_count"] = len(result.Tokens)
+		unique := make(map[int]struct{}, len(result.Tokens))
+		for _, token := range result.Tokens {
+			unique[token.ID] = struct{}{}
+		}
+		payload["unique_response_token_count"] = len(unique)
+		digest := sha256.Sum256([]byte(result.Output))
+		payload["output_digest"] = hex.EncodeToString(digest[:])
+	}
+	metrics := s.metrics.Report(s.ref.SessionID)
+	payload["step_count"] = metrics.StepCount
+	payload["turn_count"] = metrics.TurnCount
+	payload["interaction_depth"] = metrics.TurnCount
+	if role := s.control.Role(); role.Name != "" {
+		payload["role_name"] = role.Name
+		payload["role_version"] = role.Version
+	}
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: eventType, Severity: severity, Visibility: TelemetryVisibilityAgent,
+		RequestID: requestID, TurnID: turnID, Provenance: provenance, Payload: payload,
+	})
 }
 
 // Stream starts an incremental generation stream through the selected adapter.
@@ -78,6 +163,7 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (engi
 	if err := request.Validate(); err != nil {
 		return nil, err
 	}
+	request = h.redactGenerateRequest(request)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return nil, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "stream",
@@ -90,6 +176,9 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (engi
 	if err != nil {
 		return nil, err
 	}
+	if err := session.ensureOperational(ctx, "stream"); err != nil {
+		return nil, err
+	}
 	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
 		return nil, err
 	}
@@ -98,15 +187,37 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (engi
 		return nil, err
 	}
 	request.Session.TurnID = turnID
-	stream, err := engine.GenerateStream(ctx, entry.adapter, request)
+	session.bindModelIfUnset(entry.descriptor.ID)
+	activeCtx, finishActive, err := session.beginActive(ctx, func(c context.Context) error {
+		return entry.adapter.Cancel(c, engine.CancelRequest{
+			RequestID: request.RequestID, ModelHandle: request.ModelHandle,
+			SessionID: request.Session.SessionID, TurnID: turnID, Reason: "containment",
+		})
+	})
 	if err != nil {
+		session.finishStep(turnID, measure.OutcomeError, errorCode(err))
+		session.emitGenerationOutcome("generation_stream_error", err, request.RequestID, turnID, request.Provenance, nil)
+		return nil, err
+	}
+	session.emitSessionTelemetry(TelemetryEvent{
+		EventType: "generation_stream_started", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		RequestID: request.RequestID, TurnID: turnID, Provenance: request.Provenance,
+		Payload: map[string]any{"model_id": entry.descriptor.ID},
+	})
+	stream, err := engine.GenerateStream(activeCtx, entry.adapter, request)
+	if err != nil {
+		err = h.mapError("stream", err)
+		finishActive()
 		session.finishStep(turnID, outcomeForError(err), errorCode(err))
+		session.emitGenerationOutcome("generation_stream_error", err, request.RequestID, turnID, request.Provenance, nil)
 		return nil, err
 	}
 	return &measuredStream{
-		inner:   newValidatingStream(stream, request),
-		session: session,
-		turnID:  turnID,
+		inner:        newValidatingStream(stream, request),
+		session:      session,
+		turnID:       turnID,
+		requestID:    request.RequestID,
+		finishActive: finishActive,
 	}, nil
 }
 
@@ -118,6 +229,7 @@ func (h *Host) Tokenize(ctx context.Context, request engine.TokenizeRequest) (en
 	if err := request.Validate(); err != nil {
 		return engine.TokenizeResult{}, err
 	}
+	request.Input = h.redactInput(request.Input)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return engine.TokenizeResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "tokenize",
@@ -128,10 +240,13 @@ func (h *Host) Tokenize(ctx context.Context, request engine.TokenizeRequest) (en
 	}
 	result, err := entry.adapter.Tokenize(ctx, request)
 	if err != nil {
-		return engine.TokenizeResult{}, engine.MapError("tokenize", err)
+		return engine.TokenizeResult{}, h.mapError("tokenize", err)
 	}
 	if err := result.Validate(); err != nil {
 		return engine.TokenizeResult{}, malformed("tokenize", "invalid tokenize result", err)
+	}
+	for i := range result.Tokens {
+		result.Tokens[i].Text = h.redactString(result.Tokens[i].Text)
 	}
 	return result, nil
 }
@@ -144,6 +259,11 @@ func (h *Host) ApplyChatTemplate(ctx context.Context, request engine.TemplateReq
 	if err := request.Validate(); err != nil {
 		return engine.TemplateResult{}, err
 	}
+	messages := make([]engine.Message, len(request.Messages))
+	for i, message := range request.Messages {
+		messages[i] = h.redactMessage(message)
+	}
+	request.Messages = messages
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return engine.TemplateResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "apply_chat_template",
@@ -154,11 +274,12 @@ func (h *Host) ApplyChatTemplate(ctx context.Context, request engine.TemplateReq
 	}
 	result, err := entry.adapter.ApplyChatTemplate(ctx, request)
 	if err != nil {
-		return engine.TemplateResult{}, engine.MapError("apply_chat_template", err)
+		return engine.TemplateResult{}, h.mapError("apply_chat_template", err)
 	}
 	if err := result.Validate(); err != nil {
 		return engine.TemplateResult{}, malformed("apply_chat_template", "invalid template result", err)
 	}
+	result.Text = h.redactString(result.Text)
 	return result, nil
 }
 
@@ -170,14 +291,20 @@ func (h *Host) Cancel(ctx context.Context, request engine.CancelRequest) error {
 	if err := request.Validate(); err != nil {
 		return err
 	}
+	request.Reason = h.redactString(request.Reason)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "cancel",
 			fmt.Sprintf("model handle %q is not loaded", request.ModelHandle), engine.WithDetail("handle", string(request.ModelHandle)))
 	}
 	if err := entry.adapter.Cancel(ctx, request); err != nil {
-		return engine.MapError("cancel", err)
+		return h.mapError("cancel", err)
 	}
+	h.emit(TelemetryEvent{
+		EventType: "generation_cancel_requested", Severity: "warning", Visibility: TelemetryVisibilityAgent,
+		SessionID: request.SessionID, TurnID: request.TurnID, RequestID: request.RequestID,
+		Payload: map[string]any{"reason": h.redactString(request.Reason)},
+	})
 	return nil
 }
 
@@ -208,15 +335,17 @@ func errorCode(err error) string {
 }
 
 type measuredStream struct {
-	inner    engine.Stream
-	session  *Session
-	turnID   engine.TurnID
-	mu       sync.Mutex
-	finished bool
-	terminal bool
+	inner        engine.Stream
+	session      *Session
+	turnID       engine.TurnID
+	requestID    engine.RequestID
+	finishActive func()
+	mu           sync.Mutex
+	finished     bool
+	terminal     bool
 }
 
-func (s *measuredStream) finish(outcome measure.Outcome, code string, terminal bool) {
+func (s *measuredStream) finish(outcome measure.Outcome, err error, terminal bool, stats *engine.GenerationStats) {
 	s.mu.Lock()
 	if terminal {
 		s.terminal = true
@@ -227,28 +356,77 @@ func (s *measuredStream) finish(outcome measure.Outcome, code string, terminal b
 	}
 	s.finished = true
 	s.mu.Unlock()
+	code := ""
+	if err != nil {
+		code = errorCode(err)
+	}
 	s.session.finishStep(s.turnID, outcome, code)
+	if s.finishActive != nil {
+		s.finishActive()
+	}
+	eventType := "generation_stream_completed"
+	severity := "info"
+	switch outcome {
+	case measure.OutcomeCanceled:
+		eventType = "generation_stream_canceled"
+		severity = "warning"
+	case measure.OutcomeError:
+		eventType = "generation_stream_error"
+		severity = "error"
+	}
+	payload := map[string]any{"outcome": string(outcome)}
+	if code != "" {
+		payload["error_code"] = code
+	}
+	if stats != nil {
+		payload["input_tokens"] = stats.Usage.InputTokens
+		payload["output_tokens"] = stats.Usage.OutputTokens
+		payload["total_tokens"] = stats.Usage.TotalTokens
+		payload["cache_hit"] = stats.Cache.PromptCacheHit
+		payload["degradation_count"] = len(stats.Degradation)
+		payload["context_window"] = stats.Applied.ContextWindow
+		payload["model_id"] = stats.Applied.ModelID
+	}
+	metrics := s.session.metrics.Report(s.session.ref.SessionID)
+	payload["step_count"] = metrics.StepCount
+	payload["turn_count"] = metrics.TurnCount
+	s.session.emitSessionTelemetry(TelemetryEvent{
+		EventType: eventType, Severity: severity, Visibility: TelemetryVisibilityAgent,
+		RequestID: s.requestID, TurnID: s.turnID, Payload: payload,
+	})
 }
 
 func (s *measuredStream) Next() (engine.StreamFrame, error) {
 	frame, err := s.inner.Next()
 	if err != nil {
+		if structured, ok := engine.AsError(err); ok {
+			err = s.session.host.redactEngineError(structured)
+		}
 		if !errors.Is(err, io.EOF) {
-			s.finish(outcomeForError(err), errorCode(err), false)
+			s.finish(outcomeForError(err), err, false, nil)
 			return engine.StreamFrame{}, err
 		}
-		s.finish(measure.OutcomeCanceled, engine.CodeCanceled, false)
+		s.finish(measure.OutcomeCanceled, nil, false, nil)
 		return engine.StreamFrame{}, err
 	}
+	frame.TextDelta = s.session.host.redactString(frame.TextDelta)
+	if frame.Token != nil {
+		token := *frame.Token
+		token.Text = s.session.host.redactString(token.Text)
+		frame.Token = &token
+	}
 	if frame.Kind == engine.StreamFrameTerminal {
-		s.finish(measure.OutcomeCompleted, "", true)
+		s.finish(measure.OutcomeCompleted, nil, true, frame.Stats)
 	}
 	return frame, nil
 }
 
 func (s *measuredStream) Close() error {
 	err := s.inner.Close()
-	s.finish(measure.OutcomeCanceled, engine.CodeCanceled, false)
+	if structured, ok := engine.AsError(err); ok {
+		err = s.session.host.redactEngineError(structured)
+	}
+	s.finish(measure.OutcomeCanceled, nil, false, nil)
 	return err
 }
 

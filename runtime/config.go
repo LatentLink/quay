@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/LatentLink/quay/engine"
+	"github.com/LatentLink/quay/runtime/containment"
 	"github.com/LatentLink/quay/runtime/kv"
 	"github.com/LatentLink/quay/runtime/measure"
+	"github.com/LatentLink/quay/runtime/telemetry"
 )
 
 // Config is the host-local runtime configuration. It contains policy values
@@ -21,6 +23,8 @@ type Config struct {
 	Timebase              measure.Timebase
 	KVCheckpointDir       string
 	KVCheckpointRetention int
+	TelemetryRetention    int
+	ContainmentMaxEvents  int
 }
 
 // DefaultConfig returns safe embedded defaults with no implicit egress or
@@ -34,6 +38,8 @@ func DefaultConfig() Config {
 		PromptCacheMode:       engine.PromptCacheDefault,
 		Timebase:              measure.Timebase{ID: "runtime-utc"},
 		KVCheckpointRetention: kv.DefaultRetention,
+		TelemetryRetention:    telemetry.DefaultRetention,
+		ContainmentMaxEvents:  containment.DefaultMaxEvents,
 	}
 }
 
@@ -59,6 +65,12 @@ func normalizeConfig(c Config) Config {
 	}
 	if c.KVCheckpointRetention == 0 {
 		c.KVCheckpointRetention = defaults.KVCheckpointRetention
+	}
+	if c.TelemetryRetention == 0 {
+		c.TelemetryRetention = defaults.TelemetryRetention
+	}
+	if c.ContainmentMaxEvents == 0 {
+		c.ContainmentMaxEvents = defaults.ContainmentMaxEvents
 	}
 	return c
 }
@@ -94,6 +106,12 @@ func (c Config) Validate() error {
 	if c.KVCheckpointRetention < 0 {
 		return invalid("config.validate", "kv_checkpoint_retention", "must be non-negative")
 	}
+	if c.TelemetryRetention < 0 {
+		return invalid("config.validate", "telemetry_retention", "must be non-negative")
+	}
+	if c.ContainmentMaxEvents < 0 {
+		return invalid("config.validate", "containment_max_events", "must be non-negative")
+	}
 	return nil
 }
 
@@ -111,6 +129,8 @@ type EffectiveConfig struct {
 	Timebase                measure.Timebase
 	KVCheckpointPersistence string
 	KVCheckpointRetention   int
+	TelemetryRetention      int
+	ContainmentMaxEvents    int
 	FixedModels             bool
 	HiddenLearning          bool
 	EgressAllowed           bool
@@ -146,6 +166,8 @@ func (c Config) Effective() (EffectiveConfig, error) {
 		Timebase:                normalized.Timebase,
 		KVCheckpointPersistence: persistence,
 		KVCheckpointRetention:   normalized.KVCheckpointRetention,
+		TelemetryRetention:      normalized.TelemetryRetention,
+		ContainmentMaxEvents:    normalized.ContainmentMaxEvents,
 		FixedModels:             true,
 		HiddenLearning:          false,
 		EgressAllowed:           false,

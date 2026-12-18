@@ -57,14 +57,23 @@ func (h *Host) Probe(ctx context.Context, request engine.ProbeRequest) (engine.P
 			CheckedAt:   h.now().UTC(),
 			Environment: h.config.Environment,
 		}
+		result.Reason = h.redactString(result.Reason)
+		result.Evidence = h.redactString(result.Evidence)
 		if err := result.Validate(); err != nil {
 			return engine.ProbeResult{}, malformed("probe", "invalid profile-guarded probe result", err)
 		}
+		h.emit(TelemetryEvent{
+			EventType: "probe", Severity: "info", Visibility: TelemetryVisibilityAgent,
+			Payload: map[string]any{
+				"capability": capability.Name, "declared": string(result.Declared),
+				"effective": string(result.Effective), "inferred": result.Inferred, "reason": result.Reason,
+			},
+		})
 		return result, nil
 	}
 	result, err := entry.adapter.Probe(ctx, request)
 	if err != nil {
-		return engine.ProbeResult{}, engine.MapError("probe", err)
+		return engine.ProbeResult{}, h.mapError("probe", err)
 	}
 	if err := result.Validate(); err != nil {
 		return engine.ProbeResult{}, engine.NewError(engine.ErrMalformedOutput, engine.CodeInvalidProbeResult, "probe",
@@ -94,10 +103,19 @@ func (h *Host) Probe(ctx context.Context, request engine.ProbeRequest) (engine.P
 			result.Reason = "capability declared unavailable"
 		}
 	}
+	result.Reason = h.redactString(result.Reason)
+	result.Evidence = h.redactString(result.Evidence)
 	if err := result.Validate(); err != nil {
 		return engine.ProbeResult{}, engine.NewError(engine.ErrMalformedOutput, engine.CodeInvalidProbeResult, "probe",
 			"invalid probe result after runtime normalization", engine.WithCause(err))
 	}
+	h.emit(TelemetryEvent{
+		EventType: "probe", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		Payload: map[string]any{
+			"capability": capability.Name, "declared": string(result.Declared),
+			"effective": string(result.Effective), "inferred": result.Inferred, "reason": result.Reason,
+		},
+	})
 	return result, nil
 }
 
@@ -117,6 +135,9 @@ func (h *Host) DeepHook(ctx context.Context, request engine.DeepHookRequest) (en
 	}
 	session, err := h.OpenSession(ctx, SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope})
 	if err != nil {
+		return engine.DeepHookResult{}, err
+	}
+	if err := session.ensureOperational(ctx, "deep_hook"); err != nil {
 		return engine.DeepHookResult{}, err
 	}
 	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
@@ -161,9 +182,23 @@ func (h *Host) DeepHook(ctx context.Context, request engine.DeepHookRequest) (en
 		return engine.DeepHookResult{}, engine.NewDeepHookUnavailableError("deep_hook",
 			"adapter does not implement deep hooks")
 	}
-	result, err := provider.DeepHook(ctx, request)
+	session.bindModelIfUnset(entry.descriptor.ID)
+	activeCtx, finishActive, err := session.beginActive(ctx, func(c context.Context) error {
+		return entry.adapter.Cancel(c, engine.CancelRequest{
+			RequestID:   engine.RequestID("deephook:" + string(request.Kind)),
+			ModelHandle: request.ModelHandle,
+			SessionID:   request.Session.SessionID,
+			TurnID:      request.Session.TurnID,
+			Reason:      "containment",
+		})
+	})
 	if err != nil {
-		return engine.DeepHookResult{}, engine.MapError("deep_hook", err)
+		return engine.DeepHookResult{}, err
+	}
+	defer finishActive()
+	result, err := provider.DeepHook(activeCtx, request)
+	if err != nil {
+		return engine.DeepHookResult{}, h.redactEngineError(h.mapError("deep_hook", err))
 	}
 	if err := result.Validate(); err != nil {
 		return engine.DeepHookResult{}, malformed("deep_hook", "invalid deep hook result", err)
@@ -178,6 +213,15 @@ func (h *Host) DeepHook(ctx context.Context, request engine.DeepHookRequest) (en
 	if request.Session.TurnID != "" && result.Metadata.TurnID != request.Session.TurnID {
 		return engine.DeepHookResult{}, malformed("deep_hook", "deep hook metadata turn does not match request turn", nil)
 	}
+	h.emit(TelemetryEvent{
+		EventType: "deep_hook", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		SessionID: request.Session.SessionID, TurnID: request.Session.TurnID,
+		Payload: map[string]any{
+			"kind": string(request.Kind), "operation": string(request.Operation.Normalized()),
+			"shape": result.Metadata.Shape, "dtype": result.Metadata.DType,
+			"units": result.Metadata.Units, "scale": result.Metadata.Scale,
+		},
+	})
 	return result, nil
 }
 

@@ -86,6 +86,7 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 		LinkState:       config.LinkState,
 		Timebase:        config.Timebase,
 		Trust:           config.Trust,
+		EventExporter:   config.EventSink,
 	})
 	if err != nil {
 		return cleanup(fmt.Errorf("composition: create Linkport binding: %w", err))
@@ -108,7 +109,7 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 		CapabilityProber:        adapter,
 		MemoryStore:             memoryStore,
 		SimulationProvider:      config.SimulationProvider,
-		EventSink:               config.EventSink,
+		EventSink:               adapter,
 		Authority:               config.Authority,
 		Constraints:             config.Constraints,
 		ResourceLinkTime:        adapter,

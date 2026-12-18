@@ -24,6 +24,8 @@ import (
 // DefaultRetention is the default number of checkpoints retained per session.
 const DefaultRetention = 8
 
+const quarantineMarker = ".quarantine"
+
 var (
 	// ErrNotFound reports a missing checkpoint or handle.
 	ErrNotFound = errors.New("kv: checkpoint not found")
@@ -115,6 +117,16 @@ func (s *Store) loadLocked() error {
 			continue
 		}
 		dir := filepath.Join(s.dir, entry.Name())
+		markerPath := filepath.Join(dir, quarantineMarker)
+		if rawMarker, err := os.ReadFile(markerPath); err == nil {
+			sessionID := engine.SessionID(strings.TrimSpace(string(rawMarker)))
+			if sessionID == "" || shortHash(sessionID) != entry.Name() {
+				return fmt.Errorf("kv: quarantine marker belongs to a different session directory")
+			}
+			s.quarantined[sessionID] = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("kv: read quarantine marker: %w", err)
+		}
 		files, err := os.ReadDir(dir)
 		if err != nil {
 			return fmt.Errorf("kv: read session checkpoint directory: %w", err)
@@ -284,15 +296,37 @@ func (s *Store) ListCheckpoints(sessionID engine.SessionID) []Checkpoint {
 }
 
 // Quarantine marks a session's checkpoints quarantined and blocks future saves.
+// A session-level marker is persisted independently of checkpoint records so
+// quarantine survives reload even when no checkpoints exist.
 func (s *Store) Quarantine(sessionID engine.SessionID) error {
+	if sessionID == "" {
+		return errors.New("kv: session id must not be empty")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.quarantined[sessionID] = true
+	if err := s.writeQuarantineMarkerLocked(sessionID); err != nil {
+		return err
+	}
 	for i := range s.checkpoints[sessionID] {
 		s.checkpoints[sessionID][i].Quarantined = true
 		if err := s.writeFileLocked(sessionID, s.checkpoints[sessionID][i]); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (s *Store) writeQuarantineMarkerLocked(sessionID engine.SessionID) error {
+	if s.dir == "" {
+		return nil
+	}
+	dir := s.sessionDir(sessionID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("kv: create session checkpoint directory: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, quarantineMarker), []byte(sessionID), 0o600); err != nil {
+		return fmt.Errorf("kv: write quarantine marker: %w", err)
 	}
 	return nil
 }
@@ -357,6 +391,11 @@ func (s *Store) Restore(sessionID engine.SessionID, snapshot SessionSnapshot) er
 		}
 		for _, checkpoint := range checkpoints {
 			if err := s.writeFileLocked(sessionID, checkpoint); err != nil {
+				return err
+			}
+		}
+		if snapshot.Quarantined {
+			if err := s.writeQuarantineMarkerLocked(sessionID); err != nil {
 				return err
 			}
 		}

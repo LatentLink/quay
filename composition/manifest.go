@@ -30,6 +30,13 @@ func buildManifest(ctx context.Context, host *runtime.Host, handle engine.ModelH
 		if err := validateMemoryContextOps(manifest.MemoryContextOps); err != nil {
 			return contract.CapabilityManifest{}, err
 		}
+		supportedHooks, err := host.ControlHooks(ctx, handle)
+		if err != nil {
+			return contract.CapabilityManifest{}, err
+		}
+		if err := validateDeclaredControlHooks(manifest.ControlHooks, supportedHooks); err != nil {
+			return contract.CapabilityManifest{}, err
+		}
 		return manifest, nil
 	}
 
@@ -99,9 +106,18 @@ func buildManifest(ctx context.Context, host *runtime.Host, handle engine.ModelH
 		}
 		memoryOps = slices.Clone(memoryOps)
 	}
+	supportedHooks, err := host.ControlHooks(ctx, handle)
+	if err != nil {
+		return contract.CapabilityManifest{}, err
+	}
 	controlHooks := config.Identity.ControlHooks
 	if controlHooks == nil {
-		controlHooks = []string{}
+		controlHooks = supportedHooks
+	} else {
+		if err := validateDeclaredControlHooks(controlHooks, supportedHooks); err != nil {
+			return contract.CapabilityManifest{}, err
+		}
+		controlHooks = slices.Clone(controlHooks)
 	}
 	manifest := contract.CapabilityManifest{
 		AdaptorID:        adaptorID,
@@ -390,4 +406,17 @@ func cloneProfileDeclaration(declaration contract.ProfileDeclaration) contract.P
 		declaration.ManifestVersion = new(*declaration.ManifestVersion)
 	}
 	return declaration
+}
+
+func validateDeclaredControlHooks(declared, supported []string) error {
+	allowed := make(map[string]bool, len(supported))
+	for _, hook := range supported {
+		allowed[hook] = true
+	}
+	for _, hook := range declared {
+		if !allowed[hook] {
+			return fmt.Errorf("composition: control hook %q is not effectively supported by the runtime/model descriptor", hook)
+		}
+	}
+	return nil
 }

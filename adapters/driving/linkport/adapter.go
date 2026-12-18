@@ -21,6 +21,7 @@ var (
 	_ ports.ResourceLinkTimeProvider = (*Adapter)(nil)
 	_ ports.TrustProvider            = (*Adapter)(nil)
 	_ ports.MemoryStore              = (*Adapter)(nil)
+	_ ports.EventSink                = (*Adapter)(nil)
 )
 
 // TrustConfig supplies the runtime/model identity, credential, quarantine, and
@@ -61,28 +62,32 @@ type Config struct {
 	Timebase  func(context.Context) (contract.Timebase, error)
 
 	Trust TrustConfig
+	// EventExporter optionally receives endpoint events in addition to the
+	// host's single fan-in telemetry hub.
+	EventExporter ports.EventSink
 }
 
 // Adapter implements Linkport's southbound agent, capability, resource/link/
 // time, and trust provider ports over a Quay runtime host.
 type Adapter struct {
-	host         *runtime.Host
-	model        engine.ModelID
-	handle       engine.ModelHandle
-	descriptor   engine.ModelDescriptor
-	now          func() time.Time
-	source       string
-	version      string
-	environment  string
-	generation   engine.GenerationConfig
-	cache        engine.CacheRequest
-	linkState    func(context.Context) (contract.LinkState, error)
-	timebase     func(context.Context) (contract.Timebase, error)
-	trust        TrustConfig
-	sessionScope string
-	memoryRef    runtime.SessionRef
-	requestSeq   atomic.Uint64
-	errorSeq     atomic.Uint64
+	host          *runtime.Host
+	model         engine.ModelID
+	handle        engine.ModelHandle
+	descriptor    engine.ModelDescriptor
+	now           func() time.Time
+	source        string
+	version       string
+	environment   string
+	generation    engine.GenerationConfig
+	cache         engine.CacheRequest
+	linkState     func(context.Context) (contract.LinkState, error)
+	timebase      func(context.Context) (contract.Timebase, error)
+	trust         TrustConfig
+	eventExporter ports.EventSink
+	sessionScope  string
+	memoryRef     runtime.SessionRef
+	requestSeq    atomic.Uint64
+	errorSeq      atomic.Uint64
 }
 
 // New constructs a Linkport driving adapter. It requires a runtime host, a
@@ -140,20 +145,21 @@ func New(config Config) (*Adapter, error) {
 		memorySessionID = engine.SessionID("linkport-" + string(config.Model))
 	}
 	adapter := &Adapter{
-		host:         config.Host,
-		model:        config.Model,
-		handle:       config.Handle,
-		descriptor:   descriptor,
-		now:          func() time.Time { return now().UTC() },
-		source:       source,
-		version:      version,
-		environment:  environment,
-		generation:   config.Generation,
-		cache:        config.Cache,
-		linkState:    config.LinkState,
-		timebase:     config.Timebase,
-		trust:        cloneTrustConfig(config.Trust),
-		sessionScope: sessionScope,
+		host:          config.Host,
+		model:         config.Model,
+		handle:        config.Handle,
+		descriptor:    descriptor,
+		now:           func() time.Time { return now().UTC() },
+		source:        source,
+		version:       version,
+		environment:   environment,
+		generation:    config.Generation,
+		cache:         config.Cache,
+		linkState:     config.LinkState,
+		timebase:      config.Timebase,
+		trust:         cloneTrustConfig(config.Trust),
+		eventExporter: config.EventExporter,
+		sessionScope:  sessionScope,
 		memoryRef: runtime.SessionRef{
 			SessionID: memorySessionID,
 			Scope:     sessionScope,
@@ -320,9 +326,10 @@ func (a *Adapter) mapEngineError(capability, fallbackCode string, err error) *co
 	if message == "" {
 		message = "Quay runtime operation failed"
 	}
+	message = a.host.RedactString(message)
 	details := make(map[string]any, len(engineErr.Details)+2)
 	for key, value := range engineErr.Details {
-		details[key] = value
+		details[key] = a.host.RedactString(value)
 	}
 	details["engine_kind"] = string(engineErr.Kind)
 	if engineErr.Op != "" {
@@ -345,13 +352,14 @@ func (a *Adapter) mapEngineError(capability, fallbackCode string, err error) *co
 	if capability != "" {
 		envelope.Capability = new(capability)
 	}
-	return contract.NewStructuredError(envelope, engineErr)
+	return contract.NewStructuredError(envelope, a.host.RedactError(engineErr))
 }
 
 func (a *Adapter) newError(category, code, message, capability string, retryable bool, cause error) *contract.StructuredError {
+	message = a.host.RedactString(message)
 	details := map[string]any{}
 	if cause != nil {
-		details["cause"] = cause.Error()
+		details["cause"] = a.host.RedactString(cause.Error())
 	}
 	envelope := contract.ErrorEnvelope{
 		ErrorID:         fmt.Sprintf("quay-err-%d", a.errorSeq.Add(1)),
@@ -367,7 +375,7 @@ func (a *Adapter) newError(category, code, message, capability string, retryable
 	if capability != "" {
 		envelope.Capability = new(capability)
 	}
-	return contract.NewStructuredError(envelope, cause)
+	return contract.NewStructuredError(envelope, a.host.RedactError(cause))
 }
 
 func (a *Adapter) mapCallbackError(capability, code string, err error) *contract.StructuredError {
