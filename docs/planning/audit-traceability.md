@@ -6,7 +6,7 @@ tags: [quay, planning, audit, traceability, remediation, dice]
 
 # Post-M6 Audit Traceability Matrix
 
-Baseline: full systems/DICE alignment audit of Quay commit `8d73170` on 2026-12-18. The verbatim audit report is in [2026-12-18-full-systems-dice-audit.md](audits/2026-12-18-full-systems-dice-audit.md). Remediation phases/tasks and requirement assignment are in [ROADMAP-POST-M6.md](../../ROADMAP-POST-M6.md). Linkport impact is in [linkport-northbound-impact.md](linkport-northbound-impact.md); external/deployment gaps are in [external-deployment-gaps.md](external-deployment-gaps.md).
+Baseline: full systems/DICE alignment audit of Quay commit `8d73170` on 2026-12-18. The verbatim audit report is in [2026-12-18-full-systems-dice-audit.md](audits/2026-12-18-full-systems-dice-audit.md). Remediation phases/tasks and requirement assignment are in [ROADMAP-POST-M6.md](../../ROADMAP-POST-M6.md); H0 decisions are in [ADR-0004](../architecture/decisions/ADR-0004-post-m6-assurance-semantics.md); implementation seams are in [remediation-integration-map.md](remediation-integration-map.md). Linkport impact is in [linkport-northbound-impact.md](linkport-northbound-impact.md); external/deployment gaps are in [external-deployment-gaps.md](external-deployment-gaps.md).
 
 **Evidence basis:** The frontier audit was read-only/static and did not execute tests. Baseline test/gate evidence is recorded separately in [evidence.md](evidence.md). All `AUD-R*` (reinforcing loop) and `AUD-E*` (emergent behavior) findings are **static/plausible** (no execution traces existed), not trace-grounded; later tests/runtime evidence may upgrade them. This matrix is the non-droppable closure ledger: every canonical ID and non-ID observation must end as `fixed`, `external-boundary` (stack layer/owner/touchpoint recorded), or `deferred` with an explicit trigger.
 
@@ -16,7 +16,7 @@ Baseline: full systems/DICE alignment audit of Quay commit `8d73170` on 2026-12-
 
 ## 1. Leverage-point findings (AUD-L1–AUD-L11)
 
-| ID | Severity | Finding / missing functionality | Code/feature touchpoint | Existing requirements | New requirement candidate | Remediation tasks | Linkport northbound impact | Verification | Status |
+| ID | Severity | Finding / missing functionality | Code/feature touchpoint | Existing requirements | Requirement (canonical) | Remediation tasks | Linkport northbound impact | Verification | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | **AUD-L1** | Critical | `llamacpp` HTTP bridge never transmits/partitions on `CompletionRequest.CacheKey`; adapter result mapping also fabricates `PromptCacheScope` from request when protocol reports nothing; session-cache opt-in claim is not enforced. | `adapters/driven/engine/llamacpp/adapter.go` (`CacheKey`, descriptor caches, `buildResult`/`terminalFrame` result scope), `http.go` (`openAIRequest`); `engine/generate.go` `CacheRequest`/`CacheReport`; ADR-0003. | `RT-08`, `RT-42`, `ENG-04`, `ENG-12` | **ENG-16** cache-partition transport/receipt obligation and claim-vs-enforced report | `h1-cache-partition-receipt` | Quay-local; no northbound change for cache key. Optional Linkport manifest limitation note only. | Protocol-fake assertion on received partition identity; loopback HTTP test with key/header or explicit refusal/Honest disabled default; negative test omitting key; ADR-0003 corrected; conformance failure on bleed/missing receipt. | open |
 | **AUD-L2** | Critical | `RunEngineSuite` prompt-cache check relies on adapter self-reported hit/reuse; llama.cpp conformance fake reports no cache fields, so check cannot fail for defective transport. | `conformance/engine_suite.go` `checkPromptCacheIsolation`; `conformance/conformance_test.go` `conformanceProtocol`; `engine/generate.go` `CacheReport`; architecture §3.10. | `ENG-15`, `IF-14`, `ENG-04` | `ENG-16` | `h1-cache-partition-receipt`, `h1-conformance-gate-evidence` | Quay-local; Linkport consumes Quay conformance evidence only. | Conformance asserts protocol-received partition/receipt (not hit self-report); negative fake dropping key fails; cross-session isolation on llama.cpp subject. | open |
@@ -34,7 +34,7 @@ Baseline: full systems/DICE alignment audit of Quay commit `8d73170` on 2026-12-
 
 *All `AUD-R*` rows are static/plausible from audit material (no execution traces).*
 
-| ID | Type | Finding / archetype | Code/feature touchpoint | Existing requirements | New req candidate | Remediation tasks | Linkport impact | Verification / target | Status |
+| ID | Type | Finding / archetype | Code/feature touchpoint | Existing requirements | Requirement (canonical) | Remediation tasks | Linkport impact | Verification / target | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | **AUD-R1** | Reinforcing (static/plausible) | Shared bounded telemetry ring has no per-session/class reservation; eviction not counted separately from validation drops; chatty paths evict containment/trust/recovery evidence. | `runtime/telemetry/telemetry.go`; `runtime/m4.go` `emit`/`IsolationReport`; `runtime/m5.go` admission events; `runtime/lifecycle.go` resource events. | `RT-30`, `RT-33`, `IF-06` | — | `h3-telemetry-reservations` | None; external telemetry sink/wire format remains external. | Reserved-event retention test; separate eviction counter; noisy-resource-query test; isolation report exposes both counters. | open |
 | **AUD-R2** | Reinforcing (static/plausible) | OOM auto-recovery calls model restart while other sessions are in flight; no drain/per-session notification; restart can amplify failure. | `runtime/m5.go` `handleEngineFailure`; `runtime/lifecycle.go` restart; `runtime/m5.go` `Recover`. | `RT-16`, `RT-17`, `RT-44` | — | `h3-recovery-autorecovery-dynamics` | None. | In-flight drain/deny/auto-recovery tests; per-session notification/affected refs; stale-handle guard; opt-in combination tests. | open |
@@ -49,7 +49,7 @@ Baseline: full systems/DICE alignment audit of Quay commit `8d73170` on 2026-12-
 
 *All `AUD-E*` rows are static/plausible from audit material (no execution traces).*
 
-| ID | Severity | Emergent risk | Touchpoint | Existing requirements | New req candidate | Remediation tasks | Linkport impact | Verification | Status |
+| ID | Severity | Emergent risk | Touchpoint | Existing requirements | Requirement (canonical) | Remediation tasks | Linkport impact | Verification | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | **AUD-E1** | High (static/plausible) | Quarantining default memory session leaves other interaction sessions running/egress-eligible; report shows `BlastRadius:1`. | Binding default ref + runtime scope sessions + isolation report. | `RT-26`, `RT-42` | RT-49 | `h2-scope-containment` | Optional H4 propagation/scope pairing; Quay-local fix sufficient. | Multi-session agent containment/egress/isolation test; blast radius covers scope. | open |
 | **AUD-E2** | Medium-High (static/plausible) | Reversible containment maps to destructive quarantine, discouraging containment use/policy resistance. | `ApplyContainment` → `QuarantineSession`; docs/open question. | `RT-26`, `RT-42`, `RT-13` | RT-54 | `h2-reversible-containment` | Optional H4 release/recover northbound operation; Quay-local fix sufficient. | Reversible containment preserves state; audit distinguishes contain/quarantine/release; docs. | open |
@@ -69,7 +69,7 @@ Baseline: full systems/DICE alignment audit of Quay commit `8d73170` on 2026-12-
 
 ## 5. DICE missing/under-specified requirements (AUD-D1–AUD-D7)
 
-| ID | Missing DICE-relevant property | Stack layer | New requirement candidate | Remediation tasks | Linkport impact | Verification | Status |
+| ID | Missing DICE-relevant property | Stack layer | Requirement (canonical) | Remediation tasks | Linkport impact | Verification | Status |
 |---|---|---|---|---|---|---|---|
 | **AUD-D1** | Agent/scope-level containment, egress, wipe, isolation reporting | `06`, with `03` state | **RT-49** | `h2-scope-containment` | Optional H4 propagation/scope pairing | Scope-level containment/egress/isolation tests. | open |
 | **AUD-D2** | Cache-partition obligation at transport boundary; `CacheReport` cannot express claimed-not-enforced | `03`/`04`/`06` | **ENG-16** | `h1-cache-partition-receipt`, `h1-conformance-gate-evidence` | None required | Protocol receipt/claim-vs-enforced tests. | open |

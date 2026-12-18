@@ -87,6 +87,16 @@ Add one row per completed task/milestone: date, requirement IDs verified, comman
 - **GitHub settings:** branch protection/required checks, Dependabot alerts/security updates, secret scanning, read-only default token permissions; record commit SHA + CI run after first push.
 - **Cross-repo docs links:** CI link check is repo-local; GitHub URLs to Linkport/PASO docs are not validated.
 
+
+## 2026-12-18 — Post-M6 H0 audit baseline, decisions, and requirements
+
+- Captured the full frontier systems/DICE audit verbatim at `docs/planning/audits/2026-12-18-full-systems-dice-audit.md` (machine-local absolute path normalized).
+- Created the non-droppable audit traceability ledger (`docs/planning/audit-traceability.md`), post-M6 roadmap (`ROADMAP-POST-M6.md`, H0–H5), Linkport northbound impact (`docs/planning/linkport-northbound-impact.md`), external/deployment gap registry (`docs/planning/external-deployment-gaps.md`), and remediation integration map (`docs/planning/remediation-integration-map.md`).
+- Two read-only frontier reviews validated audit capture/Linkport impact; capture/mapping defects were fixed (L5 reversibility/RT-54, B3 drift ownership, AUD-P4 paradigm assumption, non-ID observations, requirement-assignment table, H2 decoupling from Linkport, Option B default, visibility-mechanism correction, L1 adapter result-mapping scope).
+- H0 decisions recorded in `docs/architecture/decisions/ADR-0004-post-m6-assurance-semantics.md` (control recorded/applied, scope/reversible containment, atomic context path, cache receipt/HTTP refusal default, unknown resource Option B, mechanical visibility split, trust/skew/lifecycle bounds, shared host/deadlines, `cmd/quay` scope, Linkport H4 amendments IF-17/IF-18).
+- Added canonical requirements `RT-48`–`RT-54`, `ENG-16`–`ENG-17`, `IF-17`–`IF-18`; updated DICE coverage matrix §2.11 and open questions 37–42.
+- Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (40 Markdown files + 7 checker tests); requirement-ID audit found 54/54 RT, 17/17 ENG, 18/18 IF IDs with no duplicates and one primary-phase assignment per new ID in `ROADMAP-POST-M6.md`. Baseline gates remain those recorded in prior entries; H1–H5 implementation/evidence pending.
+
 ## Related notes
 
 - [Current status](current-status.md)

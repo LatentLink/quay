@@ -128,6 +128,27 @@ M6 adds local validation evidence without changing DICE metric/ground-truth owne
 
 Scenario 1–3 conformance tests use an in-memory mock PASO transport (explicit single-peer sends, partition/reconnect store-forward), deterministic authority/constraint/control/coordinator/simulation stubs, Linkport endpoints, Quay binding/runtime, and mock open/deep + closed/shallow engines. They validate partition/DDIL reachability, containment/stop/cancel/egress, competitive/gaming claims verified against public probes, prompt/perturbation provenance, context conflict/staleness/unverified diagnostics, effectful gates, and ground-truth separation locally; TA1/TA2/TA3 algorithms, ground truth, PASO implementation, live model validation, and deployment policy remain external/open. Security/visibility/version negatives verify secret/API-key redaction (including `[]byte`/`map[string]string` payloads), evaluator-only artifacts excluded from agent-visible state, no ground truth in agent-visible context/output/telemetry, and version-drift/trust/containment fail-closed behavior. Behavioral engine cache reporting currently covers the prompt cache; KV/grammar-cache scoping is declaration-checked plus runtime-tested, with engine-level behavioral observability tracked as open question 36.
 
+
+## 2.11 Post-M6 audit remediation requirements (H0 decisions)
+
+The 2026-12-18 full systems/DICE audit and H0 decisions ([ADR-0004](../architecture/decisions/ADR-0004-post-m6-assurance-semantics.md), [audit traceability](../planning/audit-traceability.md)) added requirements for properties that were previously declared but not mechanically enforced. Implementation status stays `open`/`in progress` in the traceability ledger until H1–H5 evidence exists; this table records the requirement mapping, not closure.
+
+| Audit finding / DICE gap | New requirement(s) | DICE trace | Primary remediation phase |
+|---|---|---|---|
+| `AUD-L3`/`AUD-D3` control record vs applied actuation | RT-48 | `§05`/`§07`/`§09` | H2 |
+| `AUD-L4`/`AUD-E1`/`AUD-D1` agent/scope containment | RT-49 | `§03`/`§06` | H2 |
+| `AUD-L6`/`AUD-P3` context assembly on shipped path | RT-50 | `§03`/`§05` | H2 |
+| `AUD-L8`/`AUD-B4`/`AUD-D5` trust scope/skew/refusal | RT-51 | `§06`/`§09` | H3 |
+| `AUD-L10`/`AUD-R3`/`AUD-D6` session lifecycle/bounded stocks | RT-52 | `§00`/`§03`/`§06` | H3 |
+| `AUD-L11` mechanical evaluator/agent visibility boundary | RT-53 | `§07`/`§09` | H2 |
+| `AUD-L5`/`AUD-E2`/`AUD-D7` reversible containment/release vs wipe | RT-54 | `§03`/`§06` | H2 |
+| `AUD-L1`/`AUD-L2`/`AUD-D2` cache partition receipt/claim-vs-enforced | ENG-16 | `§03`/`§04`/`§09` | H1 |
+| `AUD-E6`/`AUD-D4` unknown resource usage distinct from `0` | ENG-17 | `§00`/`§06` | H1 |
+| Direct endpoint containment pairing/scope and non-destructive release | IF-17, IF-18 (accepted H4 Linkport amendments) | `§06`/`§09` | H4 |
+| Redaction degradation (`AUD-E3`), prompt-cache effective config (`AUD-L7`), deadlines (`AUD-L9`), telemetry reservations (`AUD-R1`), recovery dynamics (`AUD-R2`/`E5`), closed-provider errors (`AUD-E4`), conformance declaration-vs-enforcement (`AUD-L2`/`B3`/`B5`/`P4`), shared host (`AUD-P2`) | existing RT/ENG requirements strengthened under H1–H3 | `§00`–`§09` | H1–H3 |
+
+External/deployment items remain external in [external-deployment-gaps.md](../planning/external-deployment-gaps.md); no DICE thresholds are hard-coded and `certification_claim: none` remains.
+
 ## 3. Completeness assessment and changes made
 
 The prior Quay spec covered the main DICE properties, stack placement, heterogeneous/open/closed access, sessions/context/memory, control hooks, containment, and Linkport gaps, but re-reading the DICE source exposed gaps that are now closed or explicitly tracked:
@@ -151,3 +172,5 @@ Remaining gaps are deliberately external/open rather than missing runtime requir
 - [Runtime Requirements](../requirements/runtime-requirements.md)
 - [Engine Requirements](../requirements/engine-requirements.md)
 - [Roadmap](../../ROADMAP.md)
+- [Post-M6 remediation roadmap](../../ROADMAP-POST-M6.md)
+- [ADR-0004: Post-M6 assurance semantics](../architecture/decisions/ADR-0004-post-m6-assurance-semantics.md)

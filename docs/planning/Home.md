@@ -18,6 +18,7 @@ Architecture/implementation options, current status, and open questions for Quay
 - [Full audit report](audits/2026-12-18-full-systems-dice-audit.md) — verbatim frontier systems/DICE audit baseline
 - [Audit traceability](audit-traceability.md) — finding→code gap→requirement→task→Linkport impact→closure ledger
 - [Linkport northbound impact](linkport-northbound-impact.md) — Quay-local vs candidate Linkport contract amendments
+- [Remediation integration map](remediation-integration-map.md) — exact Go seams/precedents and sequencing for H0–H4 decisions
 - [External/deployment gaps](external-deployment-gaps.md) — DICE stack mapping, touchpoints, owners, triggers
 
 Canonical planning lives in [ROADMAP.md](../../ROADMAP.md) (milestones, status, dependencies, exit gates) and [TASKS.md](../../TASKS.md) (active agent task queue).
