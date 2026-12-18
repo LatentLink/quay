@@ -720,3 +720,47 @@ func TestBundleShutdown(t *testing.T) {
 		t.Fatalf("nil Shutdown() = %v", err)
 	}
 }
+
+type probeOverrideAdapter struct {
+	engine.Engine
+	drift bool
+}
+
+func (a *probeOverrideAdapter) Probe(ctx context.Context, request engine.ProbeRequest) (engine.ProbeResult, error) {
+	result, err := a.Engine.Probe(ctx, request)
+	if err != nil {
+		return result, err
+	}
+	if a.drift && request.Name == "streaming" {
+		result.Effective = engine.AvailabilityUnavailable
+		result.Reason = "post-start probe drift"
+	}
+	return result, nil
+}
+
+func TestBundleRevalidateProbesDetectsPostStartDrift(t *testing.T) {
+	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
+	adapter := &probeOverrideAdapter{Engine: base}
+	config := configFor(engine.ProfileOpenDeep, func(config *composition.Config) {
+		config.Model.Adapter = adapter
+		config.Model.Descriptor = base.Descriptor()
+	})
+	bundle, err := composition.New(t.Context(), config)
+	if err != nil {
+		t.Fatalf("composition.New() = %v", err)
+	}
+	t.Cleanup(func() { _ = bundle.Shutdown(context.Background()) })
+	if err := bundle.RevalidateProbes(t.Context()); err != nil {
+		t.Fatalf("RevalidateProbes(initial) = %v", err)
+	}
+	adapter.drift = true
+	if err := bundle.RevalidateProbes(t.Context()); err == nil || !strings.Contains(err.Error(), "disagree") {
+		t.Fatalf("RevalidateProbes(drift) = %v, want drift error", err)
+	}
+	if err := bundle.Shutdown(t.Context()); err != nil {
+		t.Fatalf("Shutdown() = %v", err)
+	}
+	if err := bundle.RevalidateProbes(t.Context()); err == nil {
+		t.Fatal("RevalidateProbes after shutdown succeeded")
+	}
+}

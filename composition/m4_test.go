@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LatentLink/quay/adapters/driven/engine/mock"
+
 	"github.com/LatentLink/linkport/contract"
 	"github.com/LatentLink/linkport/ports"
 
@@ -241,5 +243,46 @@ func TestCompositionTrustModeAuthorityAndSimulationBoundaries(t *testing.T) {
 	}
 	if simProvider.calls != 1 || executed.Observation["observed"] != true {
 		t.Fatalf("simulation execution = %+v calls=%d", executed, simProvider.calls)
+	}
+}
+
+type unknownResourceAdapter struct {
+	*mock.Engine
+}
+
+func (a *unknownResourceAdapter) Resources(context.Context, engine.ModelHandle) (engine.ResourceReport, error) {
+	return engine.ResourceReport{ObservedAt: fixedTime}, nil
+}
+
+func TestCompositionEffectfulCommandFailsClosedOnUnknownResourceUsage(t *testing.T) {
+	base := mock.New(mock.WithProfile(engineProfileOpen()), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
+	adapter := &unknownResourceAdapter{Engine: base}
+	descriptor := effectfulDescriptor()
+	provider := &commandProvider{}
+	config := configFor(engineProfileOpen(), func(config *composition.Config) {
+		config.Model.Adapter = adapter
+		config.Model.Descriptor = base.Descriptor()
+		config.Services = []composition.Service{{Descriptor: descriptor, Provider: provider}}
+		config.Trust = bindingTrustValid()
+	})
+	bundle, err := composition.New(t.Context(), config)
+	if err != nil {
+		t.Fatalf("composition.New() = %v", err)
+	}
+	t.Cleanup(func() { _ = bundle.Shutdown(context.Background()) })
+	command := contract.CommandRequest{
+		SchemaVersion: contract.DefaultSchemaVersion, ContractVersion: contract.DefaultContractVersion,
+		CommandID: "cmd-unknown-resource", ServiceID: descriptor.ServiceID, Mode: contract.ModeSimulation,
+		CorrelationID: "corr-unknown-resource", Deadline: fixedTime.Add(time.Hour).Format(time.RFC3339),
+		IdempotencyKey: "idem-unknown-resource", Arguments: map[string]any{"target": "none"},
+		AuthorizationRef: new("auth://unknown-resource"),
+		PreconditionsRef: descriptor.Semantics.PreconditionsRef, PostconditionsRef: descriptor.Semantics.PostconditionsRef,
+	}
+	_, err = bundle.Endpoint.Command(t.Context(), command)
+	if err == nil || !strings.Contains(err.Error(), "RESOURCE_USAGE_UNKNOWN") {
+		t.Fatalf("Command(unknown resource) = %v, want RESOURCE_USAGE_UNKNOWN", err)
+	}
+	if provider.commandCalls != 0 {
+		t.Fatalf("provider dispatched with unknown resource usage: %d", provider.commandCalls)
 	}
 }

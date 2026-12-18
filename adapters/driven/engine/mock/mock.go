@@ -916,8 +916,14 @@ func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.G
 	if cacheMode == engine.PromptCacheDisabled {
 		cacheScope = engine.CacheScopeDisabled
 	}
-	if cacheScope == engine.CacheScopeDisabled || (len(request.Context) == 0 && len(request.Session.ContextRefs) == 0) {
-		return engine.CacheReport{PromptCacheScope: cacheScope}
+	if cacheScope == engine.CacheScopeDisabled {
+		return engine.CacheReport{PromptCacheScope: engine.CacheScopeDisabled, PromptCacheReason: "prompt cache disabled"}
+	}
+	partition := fmt.Sprintf("%s|%s|%s", request.ModelHandle, request.Session.MemoryScope, request.Session.SessionID)
+	if len(request.Context) == 0 && len(request.Session.ContextRefs) == 0 {
+		return engine.CacheReport{
+			PromptCacheScope: cacheScope, PromptCacheEnforced: true, PromptCachePartition: partition,
+		}
 	}
 	key := cacheKey{handle: request.ModelHandle, scope: request.Session.MemoryScope, session: request.Session.SessionID}
 	e.mu.Lock()
@@ -925,12 +931,16 @@ func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.G
 	e.sessions[key] = inputTokens
 	e.mu.Unlock()
 	if !seen {
-		return engine.CacheReport{PromptCacheScope: cacheScope}
+		return engine.CacheReport{
+			PromptCacheScope: cacheScope, PromptCacheEnforced: true, PromptCachePartition: partition,
+		}
 	}
 	return engine.CacheReport{
 		PromptCacheScope:        cacheScope,
 		PromptCacheHit:          true,
 		PromptCacheReusedTokens: min(previous, inputTokens),
+		PromptCacheEnforced:     true,
+		PromptCachePartition:    partition,
 	}
 }
 

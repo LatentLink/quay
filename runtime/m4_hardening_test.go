@@ -24,7 +24,7 @@ func m4Result(request engine.GenerateRequest, descriptor engine.ModelDescriptor,
 		FinishReason: engine.FinishReasonStop,
 		Stats: engine.GenerationStats{
 			Usage: engine.Usage{TotalTokens: 0},
-			Cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeSession},
+			Cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeSession, PromptCacheEnforced: true, PromptCachePartition: "test-partition"},
 			Applied: engine.AppliedGeneration{
 				ModelID:          descriptor.ID,
 				ModelVersion:     descriptor.Version,

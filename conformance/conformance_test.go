@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,7 +70,29 @@ func TestRunEngineSuitePassesMockProfiles(t *testing.T) {
 	}
 }
 
-type conformanceProtocol struct{}
+type conformanceProtocol struct {
+	mu               sync.Mutex
+	completeRequests []llamacpp.CompletionRequest
+	streamRequests   []llamacpp.CompletionRequest
+}
+
+func (p *conformanceProtocol) recordComplete(request llamacpp.CompletionRequest) {
+	p.mu.Lock()
+	p.completeRequests = append(p.completeRequests, request)
+	p.mu.Unlock()
+}
+
+func (p *conformanceProtocol) recordStream(request llamacpp.CompletionRequest) {
+	p.mu.Lock()
+	p.streamRequests = append(p.streamRequests, request)
+	p.mu.Unlock()
+}
+
+func (p *conformanceProtocol) requests() ([]llamacpp.CompletionRequest, []llamacpp.CompletionRequest) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]llamacpp.CompletionRequest(nil), p.completeRequests...), append([]llamacpp.CompletionRequest(nil), p.streamRequests...)
+}
 
 func (p *conformanceProtocol) Load(context.Context, engine.LoadRequest) (engine.Info, []engine.ResourceUsage, []engine.DeviceInfo, error) {
 	return engine.Info{Name: "llamacpp", Version: "1", Build: "quay-llamacpp", ContractVersion: engine.ContractVersion},
@@ -92,19 +115,33 @@ func (p *conformanceProtocol) Tokenize(context.Context, engine.ModelHandle, engi
 func (p *conformanceProtocol) ApplyChatTemplate(context.Context, engine.ModelHandle, engine.TemplateRequest) (engine.TemplateResult, error) {
 	return engine.TemplateResult{Text: "user: hello", Template: engine.ChatTemplateInfo{Name: "llama", Version: "1", Format: "jinja"}}, nil
 }
-func (p *conformanceProtocol) Complete(_ context.Context, _ engine.ModelHandle, _ llamacpp.CompletionRequest) (llamacpp.CompletionResponse, error) {
-	return llamacpp.CompletionResponse{
+func (p *conformanceProtocol) Complete(_ context.Context, _ engine.ModelHandle, request llamacpp.CompletionRequest) (llamacpp.CompletionResponse, error) {
+	p.recordComplete(request)
+	response := llamacpp.CompletionResponse{
 		Output: "answer", FinishReason: engine.FinishReasonStop,
 		Usage: engine.Usage{InputTokens: 2, OutputTokens: 3, TotalTokens: 5},
 		Model: "llama-conformance", ModelVersion: "1.0.0",
-	}, nil
+	}
+	if request.CacheEnabled {
+		response.Cache = engine.CacheReport{
+			PromptCacheScope: request.CacheScope, PromptCacheEnforced: true, PromptCachePartition: request.CacheKey,
+		}
+	}
+	return response, nil
 }
-func (p *conformanceProtocol) Stream(ctx context.Context, _ engine.ModelHandle, _ llamacpp.CompletionRequest) (llamacpp.CompletionStream, error) {
+func (p *conformanceProtocol) Stream(ctx context.Context, _ engine.ModelHandle, request llamacpp.CompletionRequest) (llamacpp.CompletionStream, error) {
+	p.recordStream(request)
+	terminal := llamacpp.CompletionChunk{Done: true, FinishReason: engine.FinishReasonStop, Usage: engine.Usage{InputTokens: 2, OutputTokens: 3, TotalTokens: 5}, Model: "llama-conformance", ModelVersion: "1.0.0"}
+	if request.CacheEnabled {
+		terminal.Cache = engine.CacheReport{
+			PromptCacheScope: request.CacheScope, PromptCacheEnforced: true, PromptCachePartition: request.CacheKey,
+		}
+	}
 	return &conformanceLlamaStream{
 		ctx: ctx,
 		chunks: []llamacpp.CompletionChunk{
 			{Text: "answer", Model: "llama-conformance", ModelVersion: "1.0.0"},
-			{Done: true, FinishReason: engine.FinishReasonStop, Usage: engine.Usage{InputTokens: 2, OutputTokens: 3, TotalTokens: 5}, Model: "llama-conformance", ModelVersion: "1.0.0"},
+			terminal,
 		},
 	}, nil
 }
@@ -150,6 +187,7 @@ func (s *conformanceLlamaStream) Recv() (llamacpp.CompletionChunk, error) {
 func (s *conformanceLlamaStream) Close() error { s.closed = true; return nil }
 
 func TestRunEngineSuitePassesLlamaCPPReferenceAdapter(t *testing.T) {
+	protocol := &conformanceProtocol{}
 	adapter, err := llamacpp.New(llamacpp.Config{
 		ModelID: "llama-conformance", Version: "1.0.0", Hash: "sha256:llama-conformance",
 		ModelPath: "/models/conformance.gguf", ContextWindow: 4096, MaxInputTokens: 4096,
@@ -160,7 +198,7 @@ func TestRunEngineSuitePassesLlamaCPPReferenceAdapter(t *testing.T) {
 		SupportsChatTemplate:     true,
 		SessionScopedPromptCache: true,
 		DeepHooks:                []engine.DeepHookKind{engine.DeepHookSteering},
-		Protocol:                 &conformanceProtocol{},
+		Protocol:                 protocol,
 		Clock:                    conformanceNow,
 		Environment:              "conformance-test",
 	})
@@ -170,6 +208,22 @@ func TestRunEngineSuitePassesLlamaCPPReferenceAdapter(t *testing.T) {
 	report := conformance.RunEngineSuite(t.Context(), adapter, adapter.Descriptor())
 	if !report.OK() {
 		t.Fatalf("llama.cpp engine suite failed: %s", report.Summary())
+	}
+	completeRequests, streamRequests := protocol.requests()
+	if len(completeRequests) == 0 || len(streamRequests) == 0 {
+		t.Fatalf("protocol requests complete=%d stream=%d, want captured implementing-layer evidence", len(completeRequests), len(streamRequests))
+	}
+	sawSessionKey := false
+	for _, captured := range append(append([]llamacpp.CompletionRequest(nil), completeRequests...), streamRequests...) {
+		if captured.CacheEnabled {
+			if captured.CacheKey == "" || captured.SessionKey == "" {
+				t.Fatalf("protocol received incomplete cache partition evidence: %+v", captured)
+			}
+			sawSessionKey = true
+		}
+	}
+	if !sawSessionKey {
+		t.Fatal("protocol never received a session cache partition key")
 	}
 }
 
@@ -235,12 +289,13 @@ func TestRunEngineSuitePassesClosedProviderReferenceAdapter(t *testing.T) {
 
 type faultAdapter struct {
 	engine.Engine
-	deep     engine.DeepHookProvider
-	probeFn  func(engine.ProbeRequest, engine.ProbeResult, error) (engine.ProbeResult, error)
-	genFn    func(engine.GenerateRequest, engine.GenerationResult, error) (engine.GenerationResult, error)
-	streamFn func(engine.GenerateRequest, engine.Stream, error) (engine.Stream, error)
-	healthFn func(engine.ModelHandle, engine.HealthReport, error) (engine.HealthReport, error)
-	deepFn   func(engine.DeepHookRequest, engine.DeepHookResult, error) (engine.DeepHookResult, error)
+	deep        engine.DeepHookProvider
+	probeFn     func(engine.ProbeRequest, engine.ProbeResult, error) (engine.ProbeResult, error)
+	genFn       func(engine.GenerateRequest, engine.GenerationResult, error) (engine.GenerationResult, error)
+	streamFn    func(engine.GenerateRequest, engine.Stream, error) (engine.Stream, error)
+	healthFn    func(engine.ModelHandle, engine.HealthReport, error) (engine.HealthReport, error)
+	resourcesFn func(context.Context, engine.ModelHandle) (engine.ResourceReport, error)
+	deepFn      func(engine.DeepHookRequest, engine.DeepHookResult, error) (engine.DeepHookResult, error)
 }
 
 func (f *faultAdapter) Probe(ctx context.Context, request engine.ProbeRequest) (engine.ProbeResult, error) {
@@ -275,6 +330,13 @@ func (f *faultAdapter) Health(ctx context.Context, handle engine.ModelHandle) (e
 	return result, err
 }
 
+func (f *faultAdapter) Resources(ctx context.Context, handle engine.ModelHandle) (engine.ResourceReport, error) {
+	if f.resourcesFn != nil {
+		return f.resourcesFn(ctx, handle)
+	}
+	return f.Engine.Resources(ctx, handle)
+}
+
 func (f *faultAdapter) DeepHook(ctx context.Context, request engine.DeepHookRequest) (engine.DeepHookResult, error) {
 	if f.deep == nil {
 		return engine.DeepHookResult{}, engine.NewDeepHookUnavailableError("deep_hook", "no deep provider")
@@ -295,6 +357,7 @@ func TestRunEngineSuiteDetectsPromptCacheBleed(t *testing.T) {
 			if err == nil && request.Session.SessionID != engine.SessionID("conformance-session") {
 				result.Stats.Cache = engine.CacheReport{
 					PromptCacheScope: engine.CacheScopeSession, PromptCacheHit: true, PromptCacheReusedTokens: 2,
+					PromptCacheEnforced: true, PromptCachePartition: "bleed-partition",
 				}
 			}
 			return result, err
@@ -302,6 +365,38 @@ func TestRunEngineSuiteDetectsPromptCacheBleed(t *testing.T) {
 	}
 	report := conformance.RunEngineSuite(t.Context(), adapter, base.Descriptor())
 	requireFailedCheck(t, report, "generation.prompt_cache_isolation")
+}
+
+func TestRunEngineSuiteDetectsUnprovenCacheReceipt(t *testing.T) {
+	base := newMock(engine.ProfileOpenDeep)
+	adapter := &faultAdapter{
+		Engine: base,
+		deep:   base,
+		genFn: func(_ engine.GenerateRequest, result engine.GenerationResult, err error) (engine.GenerationResult, error) {
+			if err == nil && result.Stats.Cache.PromptCacheScope == engine.CacheScopeSession {
+				result.Stats.Cache.PromptCachePartition = "fabricated-shared-partition"
+			}
+			return result, err
+		},
+	}
+	report := conformance.RunEngineSuite(t.Context(), adapter, base.Descriptor())
+	requireFailedCheck(t, report, "generation.prompt_cache_isolation")
+}
+
+func TestRunEngineSuiteDetectsUnknownResourceWithValue(t *testing.T) {
+	base := newMock(engine.ProfileOpenDeep)
+	adapter := &faultAdapter{
+		Engine: base,
+		deep:   base,
+		resourcesFn: func(context.Context, engine.ModelHandle) (engine.ResourceReport, error) {
+			return engine.ResourceReport{
+				Usage:      []engine.ResourceUsage{{Kind: engine.ResourceMemory, Unit: "bytes", Used: 42, Unknown: true}},
+				ObservedAt: conformanceNow(),
+			}, nil
+		},
+	}
+	report := conformance.RunEngineSuite(t.Context(), adapter, base.Descriptor())
+	requireFailedCheck(t, report, "resources.report")
 }
 
 func TestRunEngineSuiteDetectsLogprobUnitAmbiguity(t *testing.T) {
@@ -499,6 +594,7 @@ func TestRunHostSuiteDetectsPromptCacheBleed(t *testing.T) {
 			if err == nil && request.Session.SessionID != engine.SessionID("conformance-session") {
 				result.Stats.Cache = engine.CacheReport{
 					PromptCacheScope: engine.CacheScopeSession, PromptCacheHit: true, PromptCacheReusedTokens: 2,
+					PromptCacheEnforced: true, PromptCachePartition: "bleed-partition",
 				}
 			}
 			return result, err

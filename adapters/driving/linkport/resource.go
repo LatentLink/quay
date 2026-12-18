@@ -16,7 +16,9 @@ import (
 // (kind, unit) across devices because Linkport budgets are not device-scoped;
 // negative usage is rejected by runtime/engine and Linkport validation rather
 // than clamped. Usage keys without a declared envelope budget are omitted
-// because Linkport requires a concrete budget value for every report.
+// because Linkport requires a concrete budget value for every report. A declared
+// envelope whose current usage is missing or explicitly unknown fails closed
+// with a structured degraded provider error instead of reporting Usage: 0.
 func (a *Adapter) ResourceBudgets(ctx context.Context) ([]contract.ResourceBudget, error) {
 	report, err := a.host.Resources(ctx, a.handle)
 	if err != nil {
@@ -30,13 +32,32 @@ func (a *Adapter) ResourceBudgets(ctx context.Context) ([]contract.ResourceBudge
 	if !report.ObservedAt.IsZero() {
 		observedAt = report.ObservedAt.UTC().Format(time.RFC3339)
 	}
-	usageByKey := make(map[resourceKey]float64, len(report.Usage))
+	type observation struct {
+		used    float64
+		unknown bool
+		seen    bool
+	}
+	usageByKey := make(map[resourceKey]observation, len(report.Usage))
 	for _, usage := range report.Usage {
-		usageByKey[resourceKey{kind: usage.Kind, unit: usage.Unit}] += usage.Used
+		key := resourceKey{kind: usage.Kind, unit: usage.Unit}
+		observed := usageByKey[key]
+		observed.seen = true
+		if usage.Unknown {
+			observed.unknown = true
+		} else if !observed.unknown {
+			observed.used += usage.Used
+		}
+		usageByKey[key] = observed
 	}
 	budgets := make([]contract.ResourceBudget, 0, len(a.descriptor.ResourceEnvelope))
 	for i, budget := range a.descriptor.ResourceEnvelope {
 		key := resourceKey{kind: budget.Kind, unit: budget.Unit}
+		observed, ok := usageByKey[key]
+		if !ok || !observed.seen || observed.unknown {
+			return nil, a.newError(contract.ErrorCategoryDegraded, "RESOURCE_USAGE_UNKNOWN",
+				fmt.Sprintf("resource usage for declared envelope %s/%s is unknown; refusing to fabricate zero usage", budget.Kind, budget.Unit),
+				"resource", false, nil)
+		}
 		entry := contract.ResourceBudget{
 			SchemaVersion:   contract.DefaultSchemaVersion,
 			ContractVersion: contract.DefaultContractVersion,
@@ -45,7 +66,7 @@ func (a *Adapter) ResourceBudgets(ctx context.Context) ([]contract.ResourceBudge
 			Unit:            new(budget.Unit),
 			Priority:        new(strconv.Itoa(budget.Priority)),
 			Budget:          budget.Limit,
-			Usage:           usageByKey[key],
+			Usage:           observed.used,
 			UpdatedAt:       observedAt,
 		}
 		if err := contract.ValidateResourceBudget(entry); err != nil {

@@ -150,6 +150,23 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 	return bundle, nil
 }
 
+// RevalidateProbes re-runs the live capability probes and compares them with
+// the registered manifest. Composition roots/controllers should invoke it after
+// model reload/restart, health degradation, or on a configured periodic
+// trigger; drift is returned as an explicit error without mutating state.
+func (b *Bundle) RevalidateProbes(ctx context.Context) error {
+	if b == nil {
+		return errors.New("composition: nil bundle")
+	}
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return errors.New("composition: bundle is shut down")
+	}
+	return verifyManifestProbes(ctx, b.Adapter, b.Manifest)
+}
+
 // RegisterService validates and registers one Quay-backed service port via
 // Linkport's ServiceRegistryPort. The composition root remains the only owner
 // of service registration.

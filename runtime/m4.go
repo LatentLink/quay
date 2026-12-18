@@ -436,15 +436,113 @@ func (h *Host) redactMessage(message engine.Message) engine.Message {
 	return message
 }
 
-func (h *Host) redactGenerateRequest(request engine.GenerateRequest) engine.GenerateRequest {
+func (h *Host) redactGenerateRequest(request engine.GenerateRequest) (engine.GenerateRequest, []string) {
+	clamps := make([]string, 0, 3)
 	messages := make([]engine.Message, len(request.Context))
 	for i, message := range request.Context {
-		messages[i] = h.redactMessage(message)
+		redacted := h.redactMessage(message)
+		if !messageEqual(message, redacted) {
+			clamps = appendUnique(clamps, "context")
+		}
+		messages[i] = redacted
 	}
 	request.Context = messages
-	request.Input = h.redactInput(request.Input)
-	request.Provenance = h.redactProvenance(request.Provenance)
-	return request
+	redactedInput := h.redactInput(request.Input)
+	if !inputEqual(request.Input, redactedInput) {
+		clamps = appendUnique(clamps, "input")
+	}
+	request.Input = redactedInput
+	redactedProvenance := h.redactProvenance(request.Provenance)
+	if request.Provenance != redactedProvenance {
+		clamps = appendUnique(clamps, "provenance")
+	}
+	request.Provenance = redactedProvenance
+	return request, clamps
+}
+
+func (h *Host) redactTokenizeInput(input engine.Input) (engine.Input, []string) {
+	redacted := h.redactInput(input)
+	if inputEqual(input, redacted) {
+		return redacted, nil
+	}
+	return redacted, []string{"input"}
+}
+
+func (h *Host) redactTemplateMessages(messages []engine.Message) ([]engine.Message, []string) {
+	redacted := make([]engine.Message, len(messages))
+	changed := false
+	for i, message := range messages {
+		redacted[i] = h.redactMessage(message)
+		if !messageEqual(message, redacted[i]) {
+			changed = true
+		}
+	}
+	if !changed {
+		return redacted, nil
+	}
+	return redacted, []string{"context"}
+}
+
+func redactionDegradation(clamps []string) engine.DegradationRecord {
+	return engine.DegradationRecord{
+		Policy: "secret_redaction", Clamps: slices.Clone(clamps),
+		Reason: "secret redaction mutated input/context before engine execution",
+	}
+}
+
+func (h *Host) emitRedactionDegradation(session *Session, path string, requestID engine.RequestID, provenance engine.Provenance, clamps []string) {
+	if len(clamps) == 0 {
+		return
+	}
+	payload := map[string]any{
+		"path": path, "policy": "secret_redaction",
+		"clamps": slices.Clone(clamps), "reason": "secret redaction mutated input/context before engine execution",
+	}
+	event := TelemetryEvent{
+		EventType: "redaction_degradation", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+		RequestID: requestID, Provenance: provenance, Payload: payload,
+	}
+	if session != nil {
+		session.emitSessionTelemetry(event)
+		return
+	}
+	h.emit(event)
+}
+
+func appendUnique(values []string, value string) []string {
+	if slices.Contains(values, value) {
+		return values
+	}
+	return append(values, value)
+}
+
+func inputEqual(a, b engine.Input) bool {
+	if len(a.Parts) != len(b.Parts) {
+		return false
+	}
+	for i := range a.Parts {
+		if !inputPartEqual(a.Parts[i], b.Parts[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func inputPartEqual(a, b engine.InputPart) bool {
+	return a.Modality == b.Modality && a.Text == b.Text && a.Name == b.Name &&
+		a.MIMEType == b.MIMEType && string(a.Data) == string(b.Data)
+}
+
+func messageEqual(a, b engine.Message) bool {
+	if a.Role != b.Role || a.Provenance != b.Provenance || len(a.Parts) != len(b.Parts) {
+		return false
+	}
+	for i := range a.Parts {
+		if !inputPartEqual(a.Parts[i], b.Parts[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneContextEntry(entry ContextEntry) ContextEntry {

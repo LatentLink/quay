@@ -97,6 +97,16 @@ Add one row per completed task/milestone: date, requirement IDs verified, comman
 - Added canonical requirements `RT-48`–`RT-54`, `ENG-16`–`ENG-17`, `IF-17`–`IF-18`; updated DICE coverage matrix §2.11 and open questions 37–42.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (40 Markdown files + 7 checker tests); requirement-ID audit found 54/54 RT, 17/17 ENG, 18/18 IF IDs with no duplicates and one primary-phase assignment per new ID in `ROADMAP-POST-M6.md`. Baseline gates remain those recorded in prior entries; H1–H5 implementation/evidence pending.
 
+
+## 2026-12-18 — Post-M6 H1 cross-boundary assurance fixes
+
+- `h1-cache-partition-receipt`: added explicit `CacheReport` receipt fields (`PromptCacheEnforced`/`PromptCachePartition`/`PromptCacheReason`) with validation in `engine/generate.go`; removed llama.cpp adapter result-scope fabrication; reference `*HTTPProtocol` refuses `SessionScopedPromptCache` and reports disabled cache honestly; protocol fakes/loopback tests prove receipt/key behavior and negative case where the protocol omits the receipt fails closed. Mock adapter emits enforced partition receipts.
+- `h1-unknown-resource-semantics`: added `ResourceUsage.Unknown` distinct from known zero in `engine/model.go`; Linkport binding returns structured `degraded`/`RESOURCE_USAGE_UNKNOWN` provider error for missing/unknown declared-envelope usage instead of `Usage: 0`; composition test proves effectful `Command` fails closed with no provider dispatch; known-zero remains valid.
+- `h1-prompt-cache-effective`: runtime applies `Config.PromptCacheMode` to default/empty request cache mode with explicit request override; `ReproBundleForRequest` records resolved effective request cache mode and replay preserves it.
+- `h1-redaction-degradation`: secret-redaction mutations of generation input/context now append `secret_redaction` degradation records to generate/stream stats and emit evaluator `redaction_degradation` telemetry (generate/stream/tokenize/template) without secret values.
+- `h1-conformance-gate-evidence`: conformance checks require enforced partition receipts distinct across session/scope boundaries and reject unknown-resource fabricated values; added negative-mutant tests for unproven cache receipt and unknown resource value; `composition.Bundle.RevalidateProbes` detects post-start probe↔manifest drift with a test and documented trigger; conformance reports/docs distinguish declaration validation from implementing-layer evidence and gate ADR claims.
+- Verification: `GOTOOLCHAIN=go1.27.5 task check` passed (fmt, tidy, vet, lint, lint:smoke, archtest, `go test -race -shuffle=on -count=1 ./...`, build, workflows, docs links 40 files + 7 tests). H1 reviewer/frontier validation recorded separately; H2/H3/H4/H5 pending.
+
 ## Related notes
 
 - [Current status](current-status.md)

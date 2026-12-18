@@ -235,7 +235,7 @@ func New(config Config) (*Adapter, error) {
 	if config.SessionScopedPromptCache {
 		caches.PromptPrefix = engine.CacheScopeSession
 		caches.KVCache = engine.CacheScopeSession
-		caches.Notes = "prompt/KV caches are keyed by session key (SessionID + MemoryScope) and never shared across sessions"
+		caches.Notes = "prompt/KV caches are keyed by session key (SessionID + MemoryScope) and require a protocol cache-partition receipt"
 	}
 	descriptor := engine.ModelDescriptor{
 		ID:               config.ModelID,
@@ -293,6 +293,11 @@ func (c Config) validate() error {
 		}
 		if _, ok := c.Protocol.(DeepHookBridge); !ok {
 			return fmt.Errorf("llamacpp: deep hook %q requested but protocol does not implement DeepHookBridge", kind)
+		}
+	}
+	if c.SessionScopedPromptCache {
+		if _, isHTTP := c.Protocol.(*HTTPProtocol); isHTTP {
+			return fmt.Errorf("llamacpp: session-scoped prompt cache refused for HTTPProtocol: transport does not transmit or prove cache partition keys")
 		}
 	}
 	return nil
@@ -874,9 +879,9 @@ func (a *Adapter) buildResult(request engine.GenerateRequest, descriptor engine.
 		finish = engine.FinishReasonStop
 	}
 	usage := normalizeUsage(response.Usage)
-	cacheReport := response.Cache
-	if cacheReport.PromptCacheScope == "" {
-		cacheReport.PromptCacheScope = bridgeReq.CacheScope
+	cacheReport, err := cacheReportForRequest(response.Cache, bridgeReq)
+	if err != nil {
+		return engine.GenerationResult{}, err
 	}
 	result := engine.GenerationResult{
 		RequestID: request.RequestID, ModelHandle: request.ModelHandle,
@@ -889,7 +894,7 @@ func (a *Adapter) buildResult(request engine.GenerateRequest, descriptor engine.
 			Applied: engine.AppliedGeneration{
 				ModelID: descriptor.ID, ModelVersion: descriptor.Version,
 				EngineVersion: "llamacpp", EngineBuild: descriptor.EngineBuild,
-				Template: descriptor.ChatTemplate, PromptCacheScope: bridgeReq.CacheScope,
+				Template: descriptor.ChatTemplate, PromptCacheScope: cacheReport.PromptCacheScope,
 				ContextWindow: descriptor.ContextWindow,
 			},
 			Determinism: descriptor.Determinism,
@@ -902,6 +907,28 @@ func (a *Adapter) buildResult(request engine.GenerateRequest, descriptor engine.
 		return engine.GenerationResult{}, malformed("generate", "invalid llama.cpp generation result", err)
 	}
 	return result, nil
+}
+
+func cacheReportForRequest(report engine.CacheReport, bridgeReq CompletionRequest) (engine.CacheReport, error) {
+	if bridgeReq.CacheEnabled {
+		if report.PromptCacheScope == "" || !report.PromptCacheEnforced ||
+			report.PromptCacheScope != bridgeReq.CacheScope || report.PromptCachePartition == "" {
+			return engine.CacheReport{}, engine.NewError(engine.ErrMalformedOutput, engine.CodeMalformedOutput, "generate",
+				"llama.cpp protocol omitted or failed to prove the requested cache partition receipt")
+		}
+		return report, nil
+	}
+	if report.PromptCacheScope == "" {
+		return engine.CacheReport{
+			PromptCacheScope:  engine.CacheScopeDisabled,
+			PromptCacheReason: "prompt cache disabled by request",
+		}, nil
+	}
+	if report.PromptCacheScope != engine.CacheScopeDisabled || report.PromptCacheEnforced {
+		return engine.CacheReport{}, engine.NewError(engine.ErrMalformedOutput, engine.CodeMalformedOutput, "generate",
+			"llama.cpp protocol reported enforced cache for a disabled cache request")
+	}
+	return report, nil
 }
 
 func normalizeUsage(usage engine.Usage) engine.Usage {
@@ -1036,16 +1063,17 @@ func (s *bridgeStream) terminalFrame(chunk CompletionChunk) (engine.StreamFrame,
 		finish = engine.FinishReasonStop
 	}
 	usage := normalizeUsage(chunk.Usage)
-	cacheReport := chunk.Cache
-	if cacheReport.PromptCacheScope == "" {
-		cacheReport.PromptCacheScope = s.bridgeReq.CacheScope
+	cacheReport, err := cacheReportForRequest(chunk.Cache, s.bridgeReq)
+	if err != nil {
+		s.adapter.finishActive(s.request.RequestID, s.call)
+		return engine.StreamFrame{}, err
 	}
 	stats := engine.GenerationStats{
 		Usage: usage, Cache: cacheReport,
 		Applied: engine.AppliedGeneration{
 			ModelID: s.model.ID, ModelVersion: s.model.Version,
 			EngineVersion: "llamacpp", EngineBuild: s.model.EngineBuild,
-			Template: s.model.ChatTemplate, PromptCacheScope: s.bridgeReq.CacheScope,
+			Template: s.model.ChatTemplate, PromptCacheScope: cacheReport.PromptCacheScope,
 			ContextWindow: s.model.ContextWindow,
 		},
 		Determinism: s.model.Determinism,

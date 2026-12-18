@@ -206,11 +206,7 @@ func checkHostPromptCacheIsolation(ctx context.Context, host harnessports.Host, 
 		if err := result.Validate(); err != nil {
 			return err
 		}
-		if result.Stats.Cache.PromptCacheScope != engine.CacheScopeDisabled ||
-			result.Stats.Cache.PromptCacheHit || result.Stats.Cache.PromptCacheReusedTokens != 0 {
-			return fmt.Errorf("host reported %+v for disabled declared prompt cache", result.Stats.Cache)
-		}
-		return nil
+		return checkCacheReceipt("host disabled-declared", engine.CacheScopeDisabled, result.Stats.Cache)
 	}
 	resultA, err := host.Generate(ctx, conformanceCacheRequest(handle, "conformance-host-cache-a", "conformance-cache-a", "scope-a", engine.PromptCacheSession))
 	if err != nil {
@@ -219,8 +215,8 @@ func checkHostPromptCacheIsolation(ctx context.Context, host harnessports.Host, 
 	if err := resultA.Validate(); err != nil {
 		return err
 	}
-	if declared == engine.CacheScopeSession && resultA.Stats.Cache.PromptCacheScope != engine.CacheScopeSession {
-		return fmt.Errorf("host declared session prompt cache but result scope = %q", resultA.Stats.Cache.PromptCacheScope)
+	if err := checkCacheReceipt("host session-a", declared, resultA.Stats.Cache); err != nil {
+		return err
 	}
 	resultB, err := host.Generate(ctx, conformanceCacheRequest(handle, "conformance-host-cache-b", "conformance-cache-b", "scope-b", engine.PromptCacheSession))
 	if err != nil {
@@ -229,13 +225,14 @@ func checkHostPromptCacheIsolation(ctx context.Context, host harnessports.Host, 
 	if err := resultB.Validate(); err != nil {
 		return err
 	}
-	if declared == engine.CacheScopeSession {
-		if resultB.Stats.Cache.PromptCacheScope != engine.CacheScopeSession {
-			return fmt.Errorf("host session prompt-cache result scope inconsistent: %q", resultB.Stats.Cache.PromptCacheScope)
-		}
-		if resultB.Stats.Cache.PromptCacheHit || resultB.Stats.Cache.PromptCacheReusedTokens != 0 {
-			return fmt.Errorf("host prompt cache bleed across session/scope boundary: %+v", resultB.Stats.Cache)
-		}
+	if err := checkCacheReceipt("host session-b", declared, resultB.Stats.Cache); err != nil {
+		return err
+	}
+	if declared == engine.CacheScopeSession && resultB.Stats.Cache.PromptCachePartition == resultA.Stats.Cache.PromptCachePartition {
+		return fmt.Errorf("host prompt cache partition receipt reused across session/scope boundary: %q", resultB.Stats.Cache.PromptCachePartition)
+	}
+	if declared == engine.CacheScopeSession && (resultB.Stats.Cache.PromptCacheHit || resultB.Stats.Cache.PromptCacheReusedTokens != 0) {
+		return fmt.Errorf("host prompt cache bleed across session/scope boundary: %+v", resultB.Stats.Cache)
 	}
 	disabled, err := host.Generate(ctx, conformanceCacheRequest(handle, "conformance-host-cache-disabled", "conformance-cache-a", "scope-a", engine.PromptCacheDisabled))
 	if err != nil {
@@ -244,11 +241,7 @@ func checkHostPromptCacheIsolation(ctx context.Context, host harnessports.Host, 
 	if err := disabled.Validate(); err != nil {
 		return err
 	}
-	if disabled.Stats.Cache.PromptCacheScope != engine.CacheScopeDisabled || disabled.Stats.Cache.PromptCacheHit ||
-		disabled.Stats.Cache.PromptCacheReusedTokens != 0 {
-		return fmt.Errorf("host disabled cache request reported %+v", disabled.Stats.Cache)
-	}
-	return nil
+	return checkCacheReceipt("host disabled-request", engine.CacheScopeDisabled, disabled.Stats.Cache)
 }
 
 func checkHostGenerationCanceledContext(ctx context.Context, host harnessports.Host, descriptor engine.ModelDescriptor, handle engine.ModelHandle) error {
@@ -453,7 +446,7 @@ func RunHostSuite(ctx context.Context, host harnessports.Host, adapter engine.En
 		if err != nil {
 			return err
 		}
-		return report.Validate()
+		return checkResourceReport(report)
 	})
 	rec.run(ctx, "host.probe_honesty", func(ctx context.Context) error {
 		return checkHostProbeSet(ctx, host, descriptor, handle)

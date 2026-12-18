@@ -25,7 +25,7 @@ func (f *fakeSubject) Generate(_ context.Context, request engine.GenerateRequest
 		Output: "ok", FinishReason: engine.FinishReasonStop,
 		Stats: engine.GenerationStats{
 			Usage: engine.Usage{InputTokens: 1, OutputTokens: 2, TotalTokens: 3},
-			Cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeSession},
+			Cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeSession, PromptCacheEnforced: true, PromptCachePartition: "test-partition"},
 			Applied: engine.AppliedGeneration{
 				ModelID: "model", ModelVersion: "1", EngineVersion: "1",
 				PromptCacheScope: engine.CacheScopeSession,

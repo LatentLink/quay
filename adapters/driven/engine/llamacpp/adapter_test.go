@@ -32,24 +32,25 @@ func (s *fakeStream) Recv() (llamacpp.CompletionChunk, error) {
 func (s *fakeStream) Close() error { s.closed = true; return nil }
 
 type fakeProtocol struct {
-	mu           sync.Mutex
-	lastComplete llamacpp.CompletionRequest
-	loadRequest  engine.LoadRequest
-	response     llamacpp.CompletionResponse
-	err          error
-	stream       *fakeStream
-	health       engine.HealthStatus
-	healthReason string
-	usage        []engine.ResourceUsage
-	devices      []engine.DeviceInfo
-	block        chan struct{}
-	canceled     bool
-	tokenize     engine.TokenizeResult
-	template     engine.TemplateResult
-	unloaded     bool
-	shutdown     bool
-	deepResult   engine.DeepHookResult
-	deepRequest  engine.DeepHookRequest
+	mu               sync.Mutex
+	lastComplete     llamacpp.CompletionRequest
+	loadRequest      engine.LoadRequest
+	response         llamacpp.CompletionResponse
+	err              error
+	stream           *fakeStream
+	health           engine.HealthStatus
+	healthReason     string
+	usage            []engine.ResourceUsage
+	devices          []engine.DeviceInfo
+	block            chan struct{}
+	canceled         bool
+	tokenize         engine.TokenizeResult
+	template         engine.TemplateResult
+	unloaded         bool
+	shutdown         bool
+	deepResult       engine.DeepHookResult
+	deepRequest      engine.DeepHookRequest
+	omitCacheReceipt bool
 }
 
 func (f *fakeProtocol) Load(_ context.Context, request engine.LoadRequest) (engine.Info, []engine.ResourceUsage, []engine.DeviceInfo, error) {
@@ -104,17 +105,45 @@ func (f *fakeProtocol) Complete(ctx context.Context, _ engine.ModelHandle, reque
 	if f.err != nil {
 		return llamacpp.CompletionResponse{}, f.err
 	}
-	return f.response, nil
+	response := f.response
+	if !f.omitCacheReceipt && request.CacheEnabled && response.Cache.PromptCacheScope == "" {
+		response.Cache = engine.CacheReport{
+			PromptCacheScope: request.CacheScope, PromptCacheEnforced: true, PromptCachePartition: request.CacheKey,
+		}
+	}
+	if response.FinishReason == "" && response.Output == "" && response.Cache.PromptCacheScope == "" {
+		return response, nil
+	}
+	return response, nil
 }
-func (f *fakeProtocol) Stream(context.Context, engine.ModelHandle, llamacpp.CompletionRequest) (llamacpp.CompletionStream, error) {
+func (f *fakeProtocol) Stream(_ context.Context, _ engine.ModelHandle, request llamacpp.CompletionRequest) (llamacpp.CompletionStream, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	if f.stream == nil {
-		f.stream = &fakeStream{chunks: []llamacpp.CompletionChunk{
+		chunks := []llamacpp.CompletionChunk{
 			{Text: "hello ", Model: "llama-test"},
 			{Done: true, FinishReason: engine.FinishReasonStop, Usage: engine.Usage{InputTokens: 2, OutputTokens: 3}, Model: "llama-test"},
-		}}
+		}
+		if request.CacheEnabled {
+			chunks[len(chunks)-1].Cache = engine.CacheReport{
+				PromptCacheScope: request.CacheScope, PromptCacheEnforced: true, PromptCachePartition: request.CacheKey,
+			}
+		}
+		f.stream = &fakeStream{chunks: chunks}
+		return f.stream, nil
+	}
+	if request.CacheEnabled {
+		chunks := make([]llamacpp.CompletionChunk, len(f.stream.chunks))
+		copy(chunks, f.stream.chunks)
+		for i := range chunks {
+			if chunks[i].Done && chunks[i].Cache.PromptCacheScope == "" {
+				chunks[i].Cache = engine.CacheReport{
+					PromptCacheScope: request.CacheScope, PromptCacheEnforced: true, PromptCachePartition: request.CacheKey,
+				}
+			}
+		}
+		return &fakeStream{chunks: chunks}, nil
 	}
 	return f.stream, nil
 }
@@ -507,5 +536,48 @@ func TestLlamaCppTwoHandleUnloadNonTextAndTerminalText(t *testing.T) {
 	}
 	if err := stream.Close(); err != nil {
 		t.Fatalf("Stream.Close() = %v", err)
+	}
+}
+
+func TestLlamaCppCacheReceiptRequiredAndHTTPProtocolRefusesSessionCache(t *testing.T) {
+	protocol := &fakeProtocol{
+		health: engine.HealthReady,
+		response: llamacpp.CompletionResponse{
+			Output: "answer", FinishReason: engine.FinishReasonStop,
+			Usage: engine.Usage{InputTokens: 2, OutputTokens: 3, TotalTokens: 5}, Model: "llama-test",
+		},
+	}
+	adapter := newAdapter(t, protocol, func(c *llamacpp.Config) { c.SessionScopedPromptCache = true })
+	handle := loadWarm(t, adapter, adapter.Descriptor())
+	request := engine.GenerateRequest{
+		RequestID: "req-receipt", ModelHandle: handle,
+		Session: engine.SessionContext{SessionID: "s1", TurnID: "t1", MemoryScope: "scope"},
+		Context: []engine.Message{{Role: "system", Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "role"}}}},
+		Input:   engine.Input{Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "hello"}}},
+		Cache:   engine.CacheRequest{PromptCache: engine.PromptCacheSession},
+	}
+	result, err := adapter.Generate(t.Context(), request)
+	if err != nil {
+		t.Fatalf("Generate() = %v", err)
+	}
+	if !result.Stats.Cache.PromptCacheEnforced || result.Stats.Cache.PromptCachePartition == "" ||
+		result.Stats.Applied.PromptCacheScope != engine.CacheScopeSession {
+		t.Fatalf("cache receipt = %+v applied=%q", result.Stats.Cache, result.Stats.Applied.PromptCacheScope)
+	}
+	protocol.omitCacheReceipt = true
+	if _, err := adapter.Generate(t.Context(), request); !engine.HasCode(err, engine.CodeMalformedOutput) {
+		t.Fatalf("Generate(missing receipt) = %v, want malformed", err)
+	}
+	protocol.omitCacheReceipt = false
+
+	httpProtocol, err := llamacpp.NewHTTPProtocol(llamacpp.HTTPConfig{BaseURL: "http://127.0.0.1:8080", Model: "llama-test"})
+	if err != nil {
+		t.Fatalf("NewHTTPProtocol() = %v", err)
+	}
+	if _, err := llamacpp.New(llamacpp.Config{
+		ModelID: "llama-test", Version: "1.0", Hash: "sha256:llama",
+		SessionScopedPromptCache: true, Protocol: httpProtocol,
+	}); err == nil {
+		t.Fatal("SessionScopedPromptCache accepted for HTTPProtocol without a partition transport")
 	}
 }

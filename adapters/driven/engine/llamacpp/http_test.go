@@ -112,11 +112,21 @@ func TestHTTPProtocolMappingStreamingAndErrorSafety(t *testing.T) {
 		RequestID: "req-1", SessionKey: "5:scope:s1",
 		Messages:     []llamacpp.Message{{Role: "user", Content: "hello"}},
 		Config:       engine.GenerationConfig{Temperature: 0.2, TopP: 0.9, TopK: 4, MaxTokens: 16},
-		CacheEnabled: true, CacheScope: engine.CacheScopeSession,
+		CacheEnabled: false,
 	}
 	response, err := protocol.Complete(t.Context(), "", request)
-	if err != nil || response.Output != "hi there" || response.FinishReason != engine.FinishReasonStop || response.Usage.TotalTokens != 5 {
+	if err != nil || response.Output != "hi there" || response.FinishReason != engine.FinishReasonStop || response.Usage.TotalTokens != 5 ||
+		response.Cache.PromptCacheScope != engine.CacheScopeDisabled || response.Cache.PromptCacheEnforced {
 		t.Fatalf("Complete() = %+v, %v", response, err)
+	}
+	cacheRequest := request
+	cacheRequest.CacheEnabled = true
+	cacheRequest.CacheScope = engine.CacheScopeSession
+	if _, err := protocol.Complete(t.Context(), "", cacheRequest); !engine.HasCode(err, engine.CodeUnsupported) {
+		t.Fatalf("Complete(cache enabled) = %v, want unsupported", err)
+	}
+	if _, err := protocol.Stream(t.Context(), "", cacheRequest); !engine.HasCode(err, engine.CodeUnsupported) {
+		t.Fatalf("Stream(cache enabled) = %v, want unsupported", err)
 	}
 	stream, err := protocol.Stream(t.Context(), "", request)
 	if err != nil {

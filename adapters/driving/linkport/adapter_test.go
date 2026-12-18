@@ -297,7 +297,7 @@ func TestInteractPropagatesSessionContextProvenance(t *testing.T) {
 				FinishReason: engine.FinishReasonStop,
 				Stats: engine.GenerationStats{
 					Usage: engine.Usage{InputTokens: 1, OutputTokens: 1, TotalTokens: 2},
-					Cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeSession},
+					Cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeSession, PromptCacheEnforced: true, PromptCachePartition: "test-partition"},
 					Applied: engine.AppliedGeneration{
 						ModelID:          descriptor.ID,
 						ModelVersion:     descriptor.Version,
@@ -691,5 +691,53 @@ func TestTrustEvidence(t *testing.T) {
 	structured := requireStructured(t, err, contract.ErrorCategoryTimeout, "TRUST_EVIDENCE_ERROR")
 	if structured.Envelope.Retryable {
 		t.Fatal("canceled trust evidence marked retryable")
+	}
+}
+
+func TestResourceBudgetsFailClosedOnUnknownOrMissingUsage(t *testing.T) {
+	baseAdapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
+	descriptor := baseAdapter.Descriptor()
+
+	for name, usage := range map[string][]engine.ResourceUsage{
+		"missing": nil,
+		"unknown": {{Kind: engine.ResourceMemory, Unit: "bytes", Unknown: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scripted := &testkit.Engine{
+				Clock: fixedNow,
+				ResourcesFn: func(context.Context, engine.ModelHandle) (engine.ResourceReport, error) {
+					return engine.ResourceReport{Usage: usage, ObservedAt: fixedTime}, nil
+				},
+			}
+			host, handle := newHost(t, scripted, descriptor)
+			bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
+			if err != nil {
+				t.Fatalf("New() = %v", err)
+			}
+			_, err = bound.ResourceBudgets(t.Context())
+			structured := requireStructured(t, err, contract.ErrorCategoryDegraded, "RESOURCE_USAGE_UNKNOWN")
+			if structured.Envelope.Retryable {
+				t.Fatal("unknown resource usage error marked retryable")
+			}
+		})
+	}
+
+	knownZero := &testkit.Engine{
+		Clock: fixedNow,
+		ResourcesFn: func(context.Context, engine.ModelHandle) (engine.ResourceReport, error) {
+			return engine.ResourceReport{
+				Usage:      []engine.ResourceUsage{{Kind: engine.ResourceMemory, Unit: "bytes", Used: 0}},
+				ObservedAt: fixedTime,
+			}, nil
+		},
+	}
+	host, handle := newHost(t, knownZero, descriptor)
+	bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
+	if err != nil {
+		t.Fatalf("New(known zero) = %v", err)
+	}
+	budgets, err := bound.ResourceBudgets(t.Context())
+	if err != nil || len(budgets) != 1 || budgets[0].Usage != 0 {
+		t.Fatalf("ResourceBudgets(known zero) = %+v, %v", budgets, err)
 	}
 }

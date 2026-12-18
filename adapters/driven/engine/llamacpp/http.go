@@ -282,7 +282,9 @@ func (p *HTTPProtocol) openAIRequest(request CompletionRequest, stream bool) ope
 		MaxTokens:   request.Config.MaxTokens,
 		Stop:        request.Config.Stop,
 		Stream:      stream,
-		CachePrompt: request.CacheEnabled,
+		// The HTTP protocol does not transmit a cache partition key; cache
+		// prompt reuse is always disabled and reported honestly.
+		CachePrompt: false,
 		User:        request.SessionKey,
 	}
 	if request.Config.Seed != nil {
@@ -293,6 +295,10 @@ func (p *HTTPProtocol) openAIRequest(request CompletionRequest, stream bool) ope
 
 // Complete calls the OpenAI-compatible chat completions endpoint.
 func (p *HTTPProtocol) Complete(ctx context.Context, _ engine.ModelHandle, request CompletionRequest) (CompletionResponse, error) {
+	if request.CacheEnabled {
+		return CompletionResponse{}, engine.NewError(engine.ErrUnsupported, engine.CodeUnsupported, "generate",
+			"llama.cpp HTTP protocol has no validated cache partition transport")
+	}
 	var response openAIResponse
 	if err := p.postJSON(ctx, "/v1/chat/completions", p.openAIRequest(request, false), &response); err != nil {
 		return CompletionResponse{}, err
@@ -317,11 +323,18 @@ func (p *HTTPProtocol) Complete(ctx context.Context, _ engine.ModelHandle, reque
 		return CompletionResponse{}, engine.NewError(engine.ErrMalformedOutput, engine.CodeMalformedOutput, "generate",
 			fmt.Sprintf("llama.cpp served model mismatch: got %q, pinned %q", response.Model, p.model))
 	}
-	return CompletionResponse{Output: choice.Message.Content, FinishReason: finish, Usage: usage, Model: response.Model}, nil
+	return CompletionResponse{
+		Output: choice.Message.Content, FinishReason: finish, Usage: usage, Model: response.Model,
+		Cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeDisabled, PromptCacheReason: "HTTP protocol does not transmit cache partition keys"},
+	}, nil
 }
 
 // Stream calls the streaming chat completions endpoint and exposes SSE chunks.
 func (p *HTTPProtocol) Stream(ctx context.Context, _ engine.ModelHandle, request CompletionRequest) (CompletionStream, error) {
+	if request.CacheEnabled {
+		return nil, engine.NewError(engine.ErrUnsupported, engine.CodeUnsupported, "stream",
+			"llama.cpp HTTP protocol has no validated cache partition transport")
+	}
 	payload, err := json.Marshal(p.openAIRequest(request, true))
 	if err != nil {
 		return nil, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "stream", "failed to encode llama.cpp request")
@@ -343,7 +356,10 @@ func (p *HTTPProtocol) Stream(ctx context.Context, _ engine.ModelHandle, request
 	}
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64<<10), 1024<<10)
-	return &httpCompletionStream{body: resp.Body, scanner: scanner, model: p.model}, nil
+	return &httpCompletionStream{
+		body: resp.Body, scanner: scanner, model: p.model,
+		cache: engine.CacheReport{PromptCacheScope: engine.CacheScopeDisabled, PromptCacheReason: "HTTP protocol does not transmit cache partition keys"},
+	}, nil
 }
 
 func (p *HTTPProtocol) postJSON(ctx context.Context, path string, payload, target any) error {
@@ -464,6 +480,7 @@ type httpCompletionStream struct {
 	body        io.ReadCloser
 	scanner     *bufio.Scanner
 	model       string
+	cache       engine.CacheReport
 	mu          sync.Mutex
 	closed      bool
 	terminal    bool
@@ -554,7 +571,7 @@ func (s *httpCompletionStream) terminalChunk(doneMarker bool) (CompletionChunk, 
 	if finish == "" {
 		finish = engine.FinishReasonStop
 	}
-	return CompletionChunk{Done: true, FinishReason: finish, Usage: s.usage, Model: s.seenModel}, nil
+	return CompletionChunk{Done: true, FinishReason: finish, Usage: s.usage, Cache: s.cache, Model: s.seenModel}, nil
 }
 
 func (s *httpCompletionStream) Close() error {

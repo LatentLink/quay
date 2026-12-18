@@ -377,3 +377,41 @@ func TestErrorTypedNilAndContextCause(t *testing.T) {
 		t.Fatal("disabled cache report with hit accepted")
 	}
 }
+
+func TestCacheReportReceiptAndUnknownResourceValidation(t *testing.T) {
+	if err := (engine.CacheReport{
+		PromptCacheScope: engine.CacheScopeSession, PromptCacheEnforced: true,
+	}).Validate(); err == nil {
+		t.Fatal("enforced cache without partition accepted")
+	}
+	if err := (engine.CacheReport{
+		PromptCacheScope: engine.CacheScopeSession, PromptCacheHit: true,
+	}).Validate(); err == nil {
+		t.Fatal("unproven cache with hit accepted")
+	}
+	if err := (engine.CacheReport{
+		PromptCacheScope: engine.CacheScopeSession, PromptCacheReason: "receipt missing",
+	}).Validate(); err != nil {
+		t.Fatalf("honest unenforced cache rejected: %v", err)
+	}
+	if err := (engine.CacheReport{
+		PromptCacheScope: engine.CacheScopeSession, PromptCacheEnforced: true, PromptCachePartition: "partition-a",
+	}).Validate(); err != nil {
+		t.Fatalf("enforced cache receipt rejected: %v", err)
+	}
+	if err := (engine.CacheReport{
+		PromptCacheScope: engine.CacheScopeDisabled, PromptCacheEnforced: true,
+	}).Validate(); err == nil {
+		t.Fatal("disabled enforced cache accepted")
+	}
+	if err := (engine.ResourceUsage{
+		Kind: engine.ResourceMemory, Unit: "bytes", Used: 1, Unknown: true,
+	}).Validate(); err == nil {
+		t.Fatal("unknown resource usage with fabricated value accepted")
+	}
+	if err := (engine.ResourceUsage{
+		Kind: engine.ResourceMemory, Unit: "bytes", Used: 0, Unknown: true,
+	}).Validate(); err != nil {
+		t.Fatalf("unknown resource usage rejected: %v", err)
+	}
+}

@@ -533,12 +533,16 @@ func (b ResourceBudget) Validate() error {
 	return nil
 }
 
-// ResourceUsage reports observed resource use with explicit unit.
+// ResourceUsage reports observed resource use with explicit unit. Unknown marks
+// a resource whose current usage is not known to the engine/adapter; unknown
+// usage must never be interpreted as zero and must carry Used == 0 to avoid
+// ambiguous values.
 type ResourceUsage struct {
-	Kind   ResourceKind
-	Unit   string
-	Used   float64
-	Device string
+	Kind    ResourceKind
+	Unit    string
+	Used    float64
+	Device  string
+	Unknown bool
 }
 
 // Validate checks a resource usage report.
@@ -551,6 +555,9 @@ func (u ResourceUsage) Validate() error {
 	}
 	if !finiteNonNegative(u.Used) {
 		return invalid("resource_usage.validate", "used", "must be finite and non-negative")
+	}
+	if u.Unknown && u.Used != 0 {
+		return invalid("resource_usage.validate", "used", "unknown usage must not report a value")
 	}
 	return nil
 }

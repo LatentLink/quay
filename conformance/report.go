@@ -64,6 +64,7 @@ func newRecorder(subject string) *recorder {
 		Notes: []string{
 			"local engine/runtime conformance evidence only; no operational certification or DICE program-validation claim",
 			"offline suite; no live models or network required",
+			"checks distinguish declaration validation from implementing-layer evidence; negative-mutant tests gate cross-boundary claims (see conformance/doc.go)",
 		},
 	}}
 }

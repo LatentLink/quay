@@ -69,9 +69,7 @@ func (h *Host) reproBundle(ctx context.Context, handle engine.ModelHandle, reque
 	promptCache := effective.PromptCacheMode
 	if request != nil {
 		sampling = request.Config
-		if request.Cache.PromptCache != "" {
-			promptCache = request.Cache.PromptCache
-		}
+		promptCache = effectivePromptCacheMode(effective.PromptCacheMode, request.Cache.PromptCache)
 	}
 	samplingConfig := repro.SamplingConfig{
 		Temperature: sampling.Temperature,
@@ -301,4 +299,15 @@ func (h *Host) VerifyReproBundle(ctx context.Context, handle engine.ModelHandle,
 		return repro.AuditResult{}, err
 	}
 	return repro.Compare(expected, current), nil
+}
+
+func effectivePromptCacheMode(runtimeMode, requested engine.PromptCacheMode) engine.PromptCacheMode {
+	mode := requested.Normalized()
+	if mode != engine.PromptCacheDefault {
+		return mode
+	}
+	if runtimeMode == "" {
+		return engine.PromptCacheDefault
+	}
+	return runtimeMode
 }

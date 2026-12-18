@@ -149,6 +149,9 @@ The 2026-12-18 full systems/DICE audit and H0 decisions ([ADR-0004](../architect
 
 External/deployment items remain external in [external-deployment-gaps.md](../planning/external-deployment-gaps.md); no DICE thresholds are hard-coded and `certification_claim: none` remains.
 
+**H1 implementation note:** cache reports now carry explicit enforced partition receipts and the reference HTTP transport refuses unproven session-scoped cache (`ENG-16`); unknown resource usage is explicit and the Linkport binding fails closed with `RESOURCE_USAGE_UNKNOWN` (`ENG-17`); runtime prompt-cache config and redaction degradation are observable; conformance includes negative-mutant implementing-layer evidence and `composition.Bundle.RevalidateProbes` triggers post-start drift checks. See [Verification Evidence](../planning/evidence.md) 2026-12-18 H1 entry and [Audit Traceability](../planning/audit-traceability.md).
+
+
 ## 3. Completeness assessment and changes made
 
 The prior Quay spec covered the main DICE properties, stack placement, heterogeneous/open/closed access, sessions/context/memory, control hooks, containment, and Linkport gaps, but re-reading the DICE source exposed gaps that are now closed or explicitly tracked:

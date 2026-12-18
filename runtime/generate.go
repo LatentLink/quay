@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,7 +24,8 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (re
 	if err := request.Validate(); err != nil {
 		return engine.GenerationResult{}, err
 	}
-	request = h.redactGenerateRequest(request)
+	request = h.applyPromptCacheMode(request)
+	request, redactionClamps := h.redactGenerateRequest(request)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return engine.GenerationResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "generate",
@@ -36,6 +38,7 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (re
 	if err != nil {
 		return engine.GenerationResult{}, err
 	}
+	h.emitRedactionDegradation(session, "generate", request.RequestID, request.Provenance, redactionClamps)
 	if err := session.ensureOperational(ctx, "generate"); err != nil {
 		return engine.GenerationResult{}, err
 	}
@@ -145,6 +148,9 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (re
 	for i := range result.Tokens {
 		result.Tokens[i].Text = h.redactString(result.Tokens[i].Text)
 	}
+	if len(redactionClamps) > 0 {
+		result.Stats.Degradation = append(result.Stats.Degradation, redactionDegradation(redactionClamps))
+	}
 	session.finishStep(turnID, measure.OutcomeCompleted, "")
 	session.emitGenerationOutcome("generation_completed", nil, request.RequestID, turnID, request.Provenance, &result)
 	return result, nil
@@ -204,7 +210,8 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (stre
 	if err := request.Validate(); err != nil {
 		return nil, err
 	}
-	request = h.redactGenerateRequest(request)
+	request = h.applyPromptCacheMode(request)
+	request, redactionClamps := h.redactGenerateRequest(request)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return nil, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "stream",
@@ -217,6 +224,7 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (stre
 	if err != nil {
 		return nil, err
 	}
+	h.emitRedactionDegradation(session, "stream", request.RequestID, request.Provenance, redactionClamps)
 	if err := session.ensureOperational(ctx, "stream"); err != nil {
 		return nil, err
 	}
@@ -298,6 +306,7 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (stre
 		inner:        newValidatingStream(adapterStream, request),
 		session:      session,
 		turnID:       turnID,
+		redaction:    redactionClamps,
 		requestID:    request.RequestID,
 		finishActive: finishActive,
 		host:         h,
@@ -319,7 +328,9 @@ func (h *Host) Tokenize(ctx context.Context, request engine.TokenizeRequest) (en
 	if err := request.Validate(); err != nil {
 		return engine.TokenizeResult{}, err
 	}
-	request.Input = h.redactInput(request.Input)
+	redactedInput, redactionClamps := h.redactTokenizeInput(request.Input)
+	request.Input = redactedInput
+	h.emitRedactionDegradation(nil, "tokenize", "", engine.Provenance{}, redactionClamps)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return engine.TokenizeResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "tokenize",
@@ -349,11 +360,9 @@ func (h *Host) ApplyChatTemplate(ctx context.Context, request engine.TemplateReq
 	if err := request.Validate(); err != nil {
 		return engine.TemplateResult{}, err
 	}
-	messages := make([]engine.Message, len(request.Messages))
-	for i, message := range request.Messages {
-		messages[i] = h.redactMessage(message)
-	}
-	request.Messages = messages
+	var templateClamps []string
+	request.Messages, templateClamps = h.redactTemplateMessages(request.Messages)
+	h.emitRedactionDegradation(nil, "apply_chat_template", "", engine.Provenance{}, templateClamps)
 	_, entry, ok := h.lookupHandle(request.ModelHandle)
 	if !ok {
 		return engine.TemplateResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "apply_chat_template",
@@ -428,6 +437,7 @@ type measuredStream struct {
 	inner        engine.Stream
 	session      *Session
 	turnID       engine.TurnID
+	redaction    []string
 	requestID    engine.RequestID
 	finishActive func()
 	host         *Host
@@ -529,6 +539,15 @@ func (s *measuredStream) Next() (engine.StreamFrame, error) {
 		frame.Token = &token
 	}
 	if frame.Kind == engine.StreamFrameTerminal {
+		if frame.Stats != nil && len(s.redaction) > 0 {
+			stats := *frame.Stats
+			stats.Degradation = append(slices.Clone(stats.Degradation), redactionDegradation(s.redaction))
+			if err := stats.Validate(); err != nil {
+				s.finish(measure.OutcomeError, malformed("stream", "invalid stream stats after redaction degradation", err), true, nil)
+				return engine.StreamFrame{}, malformed("stream", "invalid stream stats after redaction degradation", err)
+			}
+			frame.Stats = &stats
+		}
 		s.finish(measure.OutcomeCompleted, nil, true, frame.Stats)
 	}
 	return frame, nil
@@ -541,6 +560,17 @@ func (s *measuredStream) Close() error {
 	}
 	s.finish(measure.OutcomeCanceled, nil, false, nil)
 	return err
+}
+
+func (h *Host) applyPromptCacheMode(request engine.GenerateRequest) engine.GenerateRequest {
+	if request.Cache.PromptCache.Normalized() != engine.PromptCacheDefault {
+		return request
+	}
+	mode := h.effective.PromptCacheMode
+	if mode != "" && mode != engine.PromptCacheDefault {
+		request.Cache.PromptCache = mode
+	}
+	return request
 }
 
 func ensureReady(entry modelEntry, op string, handle engine.ModelHandle) error {

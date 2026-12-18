@@ -141,11 +141,17 @@ func (c CacheRequest) Validate() error {
 	return nil
 }
 
-// CacheReport reports effective cache scope and reuse for one request.
+// CacheReport reports effective cache scope, enforcement receipt, and reuse for
+// one request. PromptCacheEnforced and PromptCachePartition are implementing-
+// layer receipt fields: an adapter/transport must prove the enforced partition
+// identity instead of fabricating scope from the request.
 type CacheReport struct {
 	PromptCacheScope        CacheScope
 	PromptCacheHit          bool
 	PromptCacheReusedTokens int
+	PromptCacheEnforced     bool
+	PromptCachePartition    string
+	PromptCacheReason       string
 }
 
 // Validate checks a cache report.
@@ -158,6 +164,27 @@ func (r CacheReport) Validate() error {
 	}
 	if r.PromptCacheScope == CacheScopeDisabled && (r.PromptCacheHit || r.PromptCacheReusedTokens != 0) {
 		return invalid("cache_report.validate", "prompt_cache", "disabled cache must not report hits or reused tokens")
+	}
+	if r.PromptCacheScope == CacheScopeDisabled && r.PromptCacheEnforced {
+		return invalid("cache_report.validate", "prompt_cache_enforced", "disabled cache must not claim enforcement")
+	}
+	if r.PromptCacheEnforced {
+		if r.PromptCacheScope == CacheScopeDisabled {
+			return invalid("cache_report.validate", "prompt_cache_scope", "enforced cache must not be disabled")
+		}
+		if r.PromptCachePartition == "" {
+			return invalid("cache_report.validate", "prompt_cache_partition", "enforced cache must report partition identity")
+		}
+	} else {
+		if r.PromptCacheHit || r.PromptCacheReusedTokens != 0 {
+			return invalid("cache_report.validate", "prompt_cache", "unproven cache must not report hits or reused tokens")
+		}
+		if r.PromptCacheScope != CacheScopeDisabled && r.PromptCacheReason == "" {
+			return invalid("cache_report.validate", "prompt_cache_reason", "claimed-but-unenforced cache must report a reason")
+		}
+		if r.PromptCachePartition != "" {
+			return invalid("cache_report.validate", "prompt_cache_partition", "unproven cache must not report a partition identity")
+		}
 	}
 	return nil
 }

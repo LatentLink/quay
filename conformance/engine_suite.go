@@ -311,6 +311,22 @@ func checkTemplate(ctx context.Context, adapter engine.Engine, descriptor engine
 	return result.Validate()
 }
 
+func checkCacheReceipt(label string, expectedScope engine.CacheScope, receipt engine.CacheReport) error {
+	if receipt.PromptCacheScope != expectedScope {
+		return fmt.Errorf("%s cache scope = %q, want %q", label, receipt.PromptCacheScope, expectedScope)
+	}
+	if expectedScope == engine.CacheScopeDisabled {
+		if receipt.PromptCacheEnforced || receipt.PromptCachePartition != "" || receipt.PromptCacheHit || receipt.PromptCacheReusedTokens != 0 {
+			return fmt.Errorf("%s disabled cache reported enforcement/reuse: %+v", label, receipt)
+		}
+		return nil
+	}
+	if !receipt.PromptCacheEnforced || receipt.PromptCachePartition == "" {
+		return fmt.Errorf("%s cache reported %q without an enforced partition receipt", label, receipt.PromptCacheScope)
+	}
+	return nil
+}
+
 func checkPromptCacheIsolation(ctx context.Context, adapter engine.Engine, descriptor engine.ModelDescriptor, handle engine.ModelHandle) error {
 	if !capabilityAvailable(descriptor, engine.CapabilityGeneration) {
 		return nil
@@ -324,9 +340,8 @@ func checkPromptCacheIsolation(ctx context.Context, adapter engine.Engine, descr
 		if err := result.Validate(); err != nil {
 			return err
 		}
-		if result.Stats.Cache.PromptCacheScope != engine.CacheScopeDisabled ||
-			result.Stats.Cache.PromptCacheHit || result.Stats.Cache.PromptCacheReusedTokens != 0 {
-			return fmt.Errorf("response reported %+v for disabled declared prompt cache", result.Stats.Cache)
+		if err := checkCacheReceipt("disabled-declared", engine.CacheScopeDisabled, result.Stats.Cache); err != nil {
+			return err
 		}
 		return nil
 	}
@@ -337,8 +352,8 @@ func checkPromptCacheIsolation(ctx context.Context, adapter engine.Engine, descr
 	if err := resultA.Validate(); err != nil {
 		return err
 	}
-	if declared == engine.CacheScopeSession && resultA.Stats.Cache.PromptCacheScope != engine.CacheScopeSession {
-		return fmt.Errorf("declared session prompt cache but result scope = %q", resultA.Stats.Cache.PromptCacheScope)
+	if err := checkCacheReceipt("session-a", declared, resultA.Stats.Cache); err != nil {
+		return err
 	}
 	resultB, err := adapter.Generate(ctx, conformanceCacheRequest(handle, "conformance-cache-b", "conformance-cache-b", "scope-b", engine.PromptCacheSession))
 	if err != nil {
@@ -347,13 +362,14 @@ func checkPromptCacheIsolation(ctx context.Context, adapter engine.Engine, descr
 	if err := resultB.Validate(); err != nil {
 		return err
 	}
-	if declared == engine.CacheScopeSession {
-		if resultB.Stats.Cache.PromptCacheScope != engine.CacheScopeSession {
-			return fmt.Errorf("session prompt-cache result scope inconsistent: %q", resultB.Stats.Cache.PromptCacheScope)
-		}
-		if resultB.Stats.Cache.PromptCacheHit || resultB.Stats.Cache.PromptCacheReusedTokens != 0 {
-			return fmt.Errorf("prompt cache bleed across session/scope boundary: %+v", resultB.Stats.Cache)
-		}
+	if err := checkCacheReceipt("session-b", declared, resultB.Stats.Cache); err != nil {
+		return err
+	}
+	if declared == engine.CacheScopeSession && resultB.Stats.Cache.PromptCachePartition == resultA.Stats.Cache.PromptCachePartition {
+		return fmt.Errorf("prompt cache partition receipt reused across session/scope boundary: %q", resultB.Stats.Cache.PromptCachePartition)
+	}
+	if declared == engine.CacheScopeSession && (resultB.Stats.Cache.PromptCacheHit || resultB.Stats.Cache.PromptCacheReusedTokens != 0) {
+		return fmt.Errorf("prompt cache bleed across session/scope boundary: %+v", resultB.Stats.Cache)
 	}
 	disabled, err := adapter.Generate(ctx, conformanceCacheRequest(handle, "conformance-cache-disabled", "conformance-cache-a", "scope-a", engine.PromptCacheDisabled))
 	if err != nil {
@@ -362,13 +378,16 @@ func checkPromptCacheIsolation(ctx context.Context, adapter engine.Engine, descr
 	if err := disabled.Validate(); err != nil {
 		return err
 	}
-	if disabled.Stats.Cache.PromptCacheScope != engine.CacheScopeDisabled {
-		return fmt.Errorf("disabled cache request reported scope %q", disabled.Stats.Cache.PromptCacheScope)
+	return checkCacheReceipt("disabled-request", engine.CacheScopeDisabled, disabled.Stats.Cache)
+}
+
+func checkResourceReport(report engine.ResourceReport) error {
+	for _, usage := range report.Usage {
+		if usage.Unknown && usage.Used != 0 {
+			return fmt.Errorf("unknown resource usage %+v must not report a fabricated value", usage)
+		}
 	}
-	if disabled.Stats.Cache.PromptCacheHit || disabled.Stats.Cache.PromptCacheReusedTokens != 0 {
-		return fmt.Errorf("disabled cache request reported reuse %+v", disabled.Stats.Cache)
-	}
-	return nil
+	return report.Validate()
 }
 
 func checkGenerationCapability(ctx context.Context, adapter engine.Engine, descriptor engine.ModelDescriptor, handle engine.ModelHandle) error {
@@ -506,7 +525,7 @@ func RunEngineSuite(ctx context.Context, adapter engine.Engine, descriptor engin
 		if err != nil {
 			return err
 		}
-		return report.Validate()
+		return checkResourceReport(report)
 	})
 	rec.run(ctx, "probe.honesty", func(ctx context.Context) error { return checkProbeSet(ctx, adapter, descriptor, handle) })
 	rec.run(ctx, "deep_hook.closed_refusal", func(ctx context.Context) error {

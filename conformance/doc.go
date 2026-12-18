@@ -17,7 +17,14 @@
 // prompt cache; KV/grammar/on-disk cache scope declarations are validated here
 // and KV isolation is exercised at the runtime facade, while engine-level
 // behavioral KV/grammar cache observability remains a tracked contract gap.
-// Prompt-cache checks enforce no cross-session reuse, consistent scope reporting,
-// and disabled-cache semantics; cache hits are not mandated because cache reuse
-// and hit reporting are implementation-defined/optional across bridges.
+// Prompt-cache checks require an implementing-layer partition receipt
+// (enforced flag + partition identity) distinct across session/scope boundaries
+// and honest disabled-cache semantics; adapter-native self-report or a receipt
+// synthesized from the request is not enough. Cache hits are not mandated
+// because cache reuse and hit reporting are implementation-defined/optional
+// across bridges. Resource checks validate that unknown usage is never
+// represented as a fabricated zero. Negative-mutant tests in this package are
+// the evidence gate for these cross-boundary claims: a check must fail when the
+// implementing layer drops/forges the receipt, not merely when a declaration
+// disagrees with itself.
 package conformance
