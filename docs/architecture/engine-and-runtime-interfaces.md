@@ -6,7 +6,7 @@ tags: [quay, architecture, engine, runtime, linkport, contracts, interface]
 
 # Engine and Runtime Interfaces
 
-This note specifies how Quay interfaces with Linkport and inference engines: the boundary contracts, what data crosses each boundary, and why. It is an engineering specification; concrete Go packages will be created during implementation. Requirement IDs are in [Interface Requirements](../requirements/interface-requirements.md) (`IF-*`), [Runtime Requirements](../requirements/runtime-requirements.md) (`RT-*`), and [Engine Requirements](../requirements/engine-requirements.md) (`ENG-*`).
+This note specifies how Quay interfaces with Linkport and inference engines: the boundary contracts, what data crosses each boundary, and why. The M1 Go contract is implemented in `engine/`, runtime facade in `runtime/`, reference adapter in `adapters/driven/engine/mock/`, and test fakes in `testkit/`; the exact signatures and conventions are recorded in [ADR-0002](decisions/ADR-0002-engine-runtime-boundary.md). Requirement IDs are in [Interface Requirements](../requirements/interface-requirements.md) (`IF-*`), [Runtime Requirements](../requirements/runtime-requirements.md) (`RT-*`), and [Engine Requirements](../requirements/engine-requirements.md) (`ENG-*`).
 
 ## 1. Boundary overview
 
@@ -62,9 +62,11 @@ Quay provides a Linkport binding as a driving adapter in `adapters/driving/linkp
 - **Isolation:** per-agent/session workspace, KV/context, memory scope, credentials, quotas, and quarantine state stay isolated; model weights may be shared read-only (`RT-06`, `RT-08`, `ENG-04`, `ENG-11`).
 - **No policy:** runtime/binding does not decide policy/ROE/authority, coordination, consensus, capability fusion, or simulation semantics (`RT-24`, `RT-36`, `ENG-14`, `IF-12`).
 
-## 3. Quay engine adapter contract (Quay-owned)
+## 3. Quay engine adapter contract (Quay-owned, M1 implemented)
 
-This is the internal contract between Quay runtime and engines/providers, defined in the pure `engine/` package as Quay’s contract + driven port. It is deliberately not Linkport’s northbound or southbound contract, though engine adapters such as Linkport’s `opendeep`/`closedshallow` inform its shape. `engine/` imports only the standard library/engine subpackages (no runtime, Linkport, adapter, conformance, testkit, or vendor imports); `runtime/` consumes it. Concrete adapters live under `adapters/driven/engine/*`. Exact Go signatures are an M1 ADR/task; the required semantic surface is below.
+This is the internal contract between Quay runtime and engines/providers, defined in the pure `engine/` package as Quay’s contract + driven port. It is deliberately not Linkport’s northbound or southbound contract, though engine adapters such as Linkport’s `opendeep`/`closedshallow` inform its shape. `engine/` imports only the standard library/engine subpackages (no runtime, Linkport, adapter, conformance, testkit, or vendor imports); `runtime/` consumes it. Concrete adapters live under `adapters/driven/engine/*`. Exact Go signatures and conventions are recorded in [ADR-0002](decisions/ADR-0002-engine-runtime-boundary.md); the required semantic surface is below.
+
+The M1 driven port is `engine.Engine` with `Info`, `Validate`, `Load`, `WarmUp`, `Unload`, `Shutdown`, `Health`, `Resources`, `Probe`, `Tokenize`, `ApplyChatTemplate`, `Generate`, `Stream`, and `Cancel`; `engine.Stream` delivers frames until `io.EOF`; `engine.DeepHookProvider` is the optional M1 deep-hook scaffold. The runtime facade (`runtime.Host`) exposes matching methods using only `engine/` and standard-library types so a conformance-local driver can match it structurally. See [ADR-0002](decisions/ADR-0002-engine-runtime-boundary.md) for exact signatures and validation/error/state conventions.
 
 ### 3.1 Model/engine lifecycle and registry
 
@@ -138,6 +140,7 @@ TA3/metric definitions and ground truth remain external; Quay emits observables 
 
 - [Ports and Adapters Architecture](ports-and-adapters.md)
 - [ADR-0001: Ports and Adapters Architecture](decisions/ADR-0001-ports-and-adapters.md)
+- [ADR-0002: Engine/Runtime Go Boundary and Contract Conventions](decisions/ADR-0002-engine-runtime-boundary.md)
 - [Interface Requirements](../requirements/interface-requirements.md)
 - [Composition and Deployment](overview.md)
 - [Scenario Pipeline](scenario-pipeline.md)

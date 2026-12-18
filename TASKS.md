@@ -1,63 +1,13 @@
 # Tasks
 
-<!-- policy: Read AGENTS.md, ROADMAP.md, docs/Home.md, docs/requirements/ (runtime, engine, interface), docs/architecture/ports-and-adapters.md, ADR-0001, docs/architecture/engine-and-runtime-interfaces.md, and docs/program/dice-coverage-matrix.md before starting work.
-     policy: P1 tasks are the M1 gate; priority bands are execution ordering only and milestone/task dependencies and gates govern across priorities.
+<!-- policy: Read AGENTS.md, ROADMAP.md, docs/Home.md, docs/requirements/ (runtime, engine, interface), docs/architecture/ports-and-adapters.md, ADR-0001, ADR-0002, docs/architecture/engine-and-runtime-interfaces.md, and docs/program/dice-coverage-matrix.md before starting work.
+     policy: Milestone gates govern execution order; priority bands are execution ordering only across tasks.
      policy: Enforce Quay/Linkport/PASO and ports-and-adapters boundaries: Linkport imports only in driving binding/composition/tests; runtime/engine core Linkport-independent; no engine/vendor types in Linkport contract/ports; no coordination/control/policy/transport algorithms in Quay core; no runtime/P2P coupling.
      policy: Use installed Go skills (use-modern-go, go) for all Go work and keep the go.mod toolchain floor.
      policy: Do not tick top-level checkboxes; claim with (@agent), then remove the whole task block on completion and record verification evidence in docs/planning/evidence.md.
      policy: Update ROADMAP.md, docs/planning/evidence.md, requirements docs, and DICE coverage matrix when behavior or milestone status changes.
      policy: Do not mark a task complete without its Acceptance and Verification evidence.
      policy: Do not hard-code DICE notional metrics/thresholds, leak evaluator ground truth, claim operational certification, or add live-model/network requirements to core tests. -->
-
-## P1
-
-### Q1.1 — Engine/runtime boundary ADR and Go contract conventions
-
-- **ID:** `q1-engine-adr`
-- **Tags:** m1, architecture, adr, docs
-- **Milestone:** M1
-- **Details:** Record the exact Quay runtime/engine Go boundary/signatures, concurrency/lifecycle/error conventions, request/result/error mapping, and how Linkport southbound ports map to runtime/engine surfaces without vendor/engine types crossing into Linkport `contract/`/`ports/`/`endpoint/`. Build on accepted [ADR-0001](docs/architecture/decisions/ADR-0001-ports-and-adapters.md) and [Ports and Adapters Architecture](docs/architecture/ports-and-adapters.md) package layout/dependency rules; do not re-open those rules without an ADR update.
-- **Files:** `docs/architecture/engine-and-runtime-interfaces.md`, `docs/architecture/decisions/ADR-0001-ports-and-adapters.md` (only if changing accepted rules), `docs/architecture/ports-and-adapters.md`, `ROADMAP.md`, `AGENTS.md`
-- **Acceptance:** Exact runtime/engine boundary/signatures recorded; runtime facade's exported subject/driving API is expressible using `engine/` + standard-library types (so a conformance-local testdriver can match it structurally without runtime/conformance package imports); alignment with accepted ADR-0001 package layout/dependency rules; requirements `IF-01`, `IF-09`, `ENG-13`/`ENG-14` alignment documented; `engine/`/`runtime/` remain Linkport-independent; no Linkport contract change implied without explicit decision.
-- **Verification:** ADR inspection; `task docs:links`; `task check`.
-- **Blocked by:** M0 gate
-- **Blocked:** —
-
-### Q1.2 — Quay-owned engine adapter contract and types
-
-- **ID:** `q1-engine-contract`
-- **Tags:** m1, engine, contract, types
-- **Milestone:** M1
-- **Details:** Implement the pure Quay-owned engine contract + driven port in `engine/`: model descriptor/handle, lifecycle operations, generate/stream/cancel/usage frames, live probes/capability metadata, session/context/KV handles, optional deep-hook interface scaffolding (full typed hook contract in M3), resource/device reports, determinism/version metadata, structured error mapping, and interfaces for mock/real adapters. Contract names prompt/prefix-cache scope and deep-hook units/dtype; declared-vs-effective capability distinction; minimal-env subprocess boundary is an adapter obligation, not a mandated transport. Imports stdlib/engine subpackages only; no runtime, Linkport, adapter, conformance, testkit, or vendor SDK imports (`IF-01`/`IF-09`, ADR-0001).
-- **Files:** `engine/` (types/interfaces/tests), `docs/requirements/engine-requirements.md` if clarifications needed
-- **Acceptance:** Contract covers `IF-09`, `IF-03`, `ENG-01`/`02`/`03`/`06`/`07`/`09`/`10`/`11`/`12`/`13`/`14`; compile-time interface checks; unit tests for validation/error mapping; no runtime/Linkport/vendor type leakage; `task archtest`/depguard clean; deep-hook scaffolding aligns with M3 `IF-10` work and names units/dtype/scale; prompt/prefix-cache scope declaration + per-session scoping/disable hooks exist; declared-vs-effective capability fields exist; subprocess minimal-env obligation documented; no full typed hook claim yet.
-- **Verification:** `go test -race ./...`; `task check`.
-- **Blocked by:** M0 gate (ADR recommended for final layout); `q1-engine-adr`
-- **Blocked:** —
-
-### Q1.3 — Runtime host, model/engine registry, live probes, and profiles
-
-- **ID:** `q1-runtime-core`
-- **Tags:** m1, runtime, lifecycle, probes
-- **Milestone:** M1
-- **Details:** Implement runtime host skeleton: model/engine registry/lifecycle/warm-up/readiness/health/watchdog/shutdown/restart plumbing, live capability probes with evidence, declared-vs-effective/inferred capability distinction, profile handling (open/deep, closed/shallow, mock/simulated, non-neural/analytic), generation/error/determinism metadata, effective-config records (including truncation/discard policy and parallel-slot context multiplication), fixed-model/no-hidden-learning and no-egress boundaries.
-- **Files:** `runtime/` core facade/subpackages/tests
-- **Acceptance:** Covers `RT-02`–`RT-05`, `RT-07`, `ENG-06`/`ENG-07`/`ENG-09`/`ENG-10`/`ENG-11`/`ENG-12`/`ENG-14`, `IF-01`, `IF-04`, `IF-13`; imports only stdlib/`engine/`/runtime subpackages (no Linkport/adapters/conformance/testkit/vendor); probes reflect live state/evidence and distinguish declared vs effective; inferred/heuristic capability marked with evidence; closed/shallow never claims deep access; effective config/truncation/slot multiplication recorded; tests are offline; `task archtest`/depguard clean.
-- **Verification:** `go test -race ./...`; negative probe/error/determinism tests; `task check`.
-- **Blocked by:** M0 gate; `q1-engine-adr`; `q1-engine-contract` (interface alignment)
-- **Blocked:** —
-
-### Q1.4 — Mock engine and core runtime/engine contract tests
-
-- **ID:** `q1-mock-engine`
-- **Tags:** m1, engine, mock, tests
-- **Milestone:** M1
-- **Details:** Provide the shipped deterministic reference mock engine behind the Quay engine contract in `adapters/driven/engine/mock/` covering generation/tokenization/template boundaries, modalities/input limits, streaming/cancel/usage frames, live capability probes, resource/health reports, and structured error/failure cases. Add runtime/engine tests that require no live models or network; keep test-only engine fakes/fixtures in `testkit/` (separate from the shipped mock adapter). M1 testkit needs only `engine/` fakes; harnessports fakes land with M6 so testkit stays independent of M6.
-- **Files:** `adapters/driven/engine/mock/`, `testkit/` (test-only fakes/fixtures), tests/fixtures
-- **Acceptance:** Covers `ENG-01`/`ENG-02`/`ENG-03`/`ENG-06`/`ENG-07`/`ENG-10`, `RT-04`/`RT-05`/`RT-07`, `ENG-13` offline test requirements; deterministic and race-clean; no vendor types; mock adapter imports `engine/` only (no runtime/Linkport); production code never imports `testkit/`; M1 testkit has no M6 harnessports dependency; `task archtest`/`task lint:smoke`/depguard clean.
-- **Verification:** `go test -race ./...`; `task check`.
-- **Blocked by:** `q1-engine-contract`; `q1-runtime-core` (for integration tests)
-- **Blocked:** —
 
 ## P2
 

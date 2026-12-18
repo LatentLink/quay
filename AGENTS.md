@@ -13,7 +13,7 @@ Documentation is an Obsidian-style vault under [`docs/`](docs/Home.md), organize
 3. `docs/Home.md`
 4. Requirements: [runtime](docs/requirements/runtime-requirements.md) (`RT-*`), [engine](docs/requirements/engine-requirements.md) (`ENG-*`), [interface](docs/requirements/interface-requirements.md) (`IF-*`)
 5. `TASKS.md` — active task queue (read policies and pick/claim tasks)
-6. [Ports and Adapters Architecture](docs/architecture/ports-and-adapters.md), [ADR-0001](docs/architecture/decisions/ADR-0001-ports-and-adapters.md), [Engine and Runtime Interfaces](docs/architecture/engine-and-runtime-interfaces.md), [Overview and Composition](docs/architecture/overview.md), [Scenario Pipeline](docs/architecture/scenario-pipeline.md), [Open/Deep Scenarios](docs/architecture/open-deep-scenarios.md)
+6. [Ports and Adapters Architecture](docs/architecture/ports-and-adapters.md), [ADR-0001](docs/architecture/decisions/ADR-0001-ports-and-adapters.md), [ADR-0002](docs/architecture/decisions/ADR-0002-engine-runtime-boundary.md), [Engine and Runtime Interfaces](docs/architecture/engine-and-runtime-interfaces.md), [Overview and Composition](docs/architecture/overview.md), [Scenario Pipeline](docs/architecture/scenario-pipeline.md), [Open/Deep Scenarios](docs/architecture/open-deep-scenarios.md)
 7. [DICE Coverage Matrix](docs/program/dice-coverage-matrix.md), [DICE Alignment](docs/program/dice-alignment.md), [Linkport Mapping](docs/reference/linkport-mapping.md), [Battlefield Constraints](docs/reference/battlefield-constraints.md), [Ollama Exploration](docs/reference/ollama-exploration.md)
 8. [Planning: Evidence](docs/planning/evidence.md), [Open Questions](docs/planning/open-questions.md), [Architecture Options](docs/planning/architecture-options.md)
 9. Upstream sources: <https://github.com/LatentLink/latentlink-dice>, <https://github.com/LatentLink/linkport>, <https://github.com/LatentLink/paso>
@@ -27,7 +27,7 @@ task check        # fmt, tidy, vet, lint, lint:smoke, archtest, test -race, buil
 task lint:smoke   # depguard rule smoke fixtures (forbidden + sanctioned imports)
 task archtest     # architecture dependency-rule test (go list import graph)
 task test:race    # race detector, shuffle, no cache
-task cover        # coverage profile + threshold (75%; skipped while no Go statements exist)
+task cover        # coverage profile + threshold (75%)
 task vuln         # govulncheck -test ./...
 task fmt          # gofmt + goimports
 task workflows    # actionlint

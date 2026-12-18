@@ -1,0 +1,250 @@
+package runtime
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/LatentLink/quay/engine"
+)
+
+// LoadModel loads a registered model through its engine adapter.
+func (h *Host) LoadModel(ctx context.Context, id engine.ModelID) (engine.LoadResult, error) {
+	if err := engine.ContextError(ctx, "load_model"); err != nil {
+		return engine.LoadResult{}, err
+	}
+	h.lifecycleMu.Lock()
+	defer h.lifecycleMu.Unlock()
+	return h.loadModel(ctx, id)
+}
+
+func (h *Host) loadModel(ctx context.Context, id engine.ModelID) (engine.LoadResult, error) {
+	if err := h.closedError("load_model"); err != nil {
+		return engine.LoadResult{}, err
+	}
+	entry, ok := h.lookupModel(id)
+	if !ok {
+		return engine.LoadResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "load_model",
+			fmt.Sprintf("model %q is not registered", id), engine.WithDetail("model_id", string(id)))
+	}
+	if entry.handle != "" {
+		return engine.LoadResult{}, engine.NewError(engine.ErrAlreadyExists, engine.CodeAlreadyExists, "load_model",
+			fmt.Sprintf("model %q is already loaded", id), engine.WithDetail("model_id", string(id)))
+	}
+	request := engine.LoadRequest{
+		Model:            cloneDescriptor(entry.descriptor),
+		ResourceLimits:   slices.Clone(entry.descriptor.ResourceEnvelope),
+		DeviceAssignment: nil,
+	}
+	if err := request.Validate(); err != nil {
+		return engine.LoadResult{}, err
+	}
+	result, err := entry.adapter.Load(ctx, request)
+	if err != nil {
+		return engine.LoadResult{}, engine.MapError("load_model", err)
+	}
+	if err := result.Validate(); err != nil {
+		return engine.LoadResult{}, malformed("load_model", "invalid load result", err)
+	}
+
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		_ = entry.adapter.Unload(ctx, result.Handle)
+		return engine.LoadResult{}, engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "load_model", "runtime host is shut down")
+	}
+	stored, ok := h.models[id]
+	if !ok {
+		h.mu.Unlock()
+		_ = entry.adapter.Unload(ctx, result.Handle)
+		return engine.LoadResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "load_model",
+			fmt.Sprintf("model %q was unregistered during load", id), engine.WithDetail("model_id", string(id)))
+	}
+	if stored.handle != "" {
+		h.mu.Unlock()
+		_ = entry.adapter.Unload(ctx, result.Handle)
+		return engine.LoadResult{}, engine.NewError(engine.ErrAlreadyExists, engine.CodeAlreadyExists, "load_model",
+			fmt.Sprintf("model %q is already loaded", id), engine.WithDetail("model_id", string(id)))
+	}
+	if _, exists := h.handles[result.Handle]; exists {
+		h.mu.Unlock()
+		_ = entry.adapter.Unload(ctx, result.Handle)
+		return engine.LoadResult{}, engine.NewError(engine.ErrAlreadyExists, engine.CodeAlreadyExists, "load_model",
+			fmt.Sprintf("engine returned duplicate handle %q", result.Handle), engine.WithDetail("handle", string(result.Handle)))
+	}
+	stored.handle = result.Handle
+	stored.status = ModelStatusLoaded
+	h.handles[result.Handle] = id
+	h.mu.Unlock()
+	return result, nil
+}
+
+// WarmUpModel warms a loaded model and marks it ready.
+func (h *Host) WarmUpModel(ctx context.Context, handle engine.ModelHandle) error {
+	if err := engine.ContextError(ctx, "warmup_model"); err != nil {
+		return err
+	}
+	h.lifecycleMu.Lock()
+	defer h.lifecycleMu.Unlock()
+	return h.warmUpModel(ctx, handle)
+}
+
+func (h *Host) warmUpModel(ctx context.Context, handle engine.ModelHandle) error {
+	if err := h.closedError("warmup_model"); err != nil {
+		return err
+	}
+	id, entry, ok := h.lookupHandle(handle)
+	if !ok {
+		return engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "warmup_model",
+			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
+	}
+	if err := entry.adapter.WarmUp(ctx, handle); err != nil {
+		return engine.MapError("warmup_model", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	stored, ok := h.models[id]
+	if !ok || stored.handle != handle {
+		return engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "warmup_model",
+			fmt.Sprintf("model handle %q is no longer loaded", handle), engine.WithDetail("handle", string(handle)))
+	}
+	stored.status = ModelStatusReady
+	return nil
+}
+
+// UnloadModel unloads a loaded model and clears its handle.
+func (h *Host) UnloadModel(ctx context.Context, handle engine.ModelHandle) error {
+	if err := engine.ContextError(ctx, "unload_model"); err != nil {
+		return err
+	}
+	h.lifecycleMu.Lock()
+	defer h.lifecycleMu.Unlock()
+	return h.unloadModel(ctx, handle)
+}
+
+func (h *Host) unloadModel(ctx context.Context, handle engine.ModelHandle) error {
+	id, entry, ok := h.lookupHandle(handle)
+	if !ok {
+		return engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "unload_model",
+			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
+	}
+	if err := entry.adapter.Unload(ctx, handle); err != nil {
+		return engine.MapError("unload_model", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if stored, ok := h.models[id]; ok && stored.handle == handle {
+		stored.handle = ""
+		stored.status = ModelStatusUnloaded
+		delete(h.handles, handle)
+	}
+	return nil
+}
+
+// RestartModel unloads, reloads, and warms a model after a crash/failure.
+func (h *Host) RestartModel(ctx context.Context, handle engine.ModelHandle) (engine.LoadResult, error) {
+	if err := engine.ContextError(ctx, "restart_model"); err != nil {
+		return engine.LoadResult{}, err
+	}
+	h.lifecycleMu.Lock()
+	defer h.lifecycleMu.Unlock()
+	id, _, ok := h.lookupHandle(handle)
+	if !ok {
+		return engine.LoadResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "restart_model",
+			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
+	}
+	if err := h.unloadModel(ctx, handle); err != nil {
+		return engine.LoadResult{}, err
+	}
+	result, err := h.loadModel(ctx, id)
+	if err != nil {
+		return engine.LoadResult{}, err
+	}
+	if err := h.warmUpModel(ctx, result.Handle); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+// Health probes model health and updates lifecycle status.
+func (h *Host) Health(ctx context.Context, handle engine.ModelHandle) (engine.HealthReport, error) {
+	if err := engine.ContextError(ctx, "health"); err != nil {
+		return engine.HealthReport{}, err
+	}
+	id, entry, ok := h.lookupHandle(handle)
+	if !ok {
+		return engine.HealthReport{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "health",
+			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
+	}
+	report, err := entry.adapter.Health(ctx, handle)
+	if err != nil {
+		return engine.HealthReport{}, engine.MapError("health", err)
+	}
+	if err := report.Validate(); err != nil {
+		return engine.HealthReport{}, malformed("health", "invalid health report", err)
+	}
+	h.mu.Lock()
+	if stored, ok := h.models[id]; ok && stored.handle == handle {
+		switch report.Status {
+		case engine.HealthReady:
+			stored.status = ModelStatusReady
+		case engine.HealthDegraded:
+			stored.status = ModelStatusDegraded
+		case engine.HealthNotReady, engine.HealthStopped:
+			stored.status = ModelStatusLoaded
+		}
+	}
+	h.mu.Unlock()
+	return report, nil
+}
+
+// Resources returns current engine resource usage.
+func (h *Host) Resources(ctx context.Context, handle engine.ModelHandle) (engine.ResourceReport, error) {
+	if err := engine.ContextError(ctx, "resources"); err != nil {
+		return engine.ResourceReport{}, err
+	}
+	_, entry, ok := h.lookupHandle(handle)
+	if !ok {
+		return engine.ResourceReport{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "resources",
+			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
+	}
+	report, err := entry.adapter.Resources(ctx, handle)
+	if err != nil {
+		return engine.ResourceReport{}, engine.MapError("resources", err)
+	}
+	if err := report.Validate(); err != nil {
+		return engine.ResourceReport{}, malformed("resources", "invalid resource report", err)
+	}
+	return report, nil
+}
+
+// Watchdog periodically checks model health until ctx is done or health fails.
+func (h *Host) Watchdog(ctx context.Context, handle engine.ModelHandle, interval time.Duration, observe func(engine.HealthReport)) error {
+	if err := engine.ContextError(ctx, "watchdog"); err != nil {
+		return err
+	}
+	if interval <= 0 {
+		return invalid("watchdog", "interval", "must be positive")
+	}
+	if _, _, ok := h.lookupHandle(handle); !ok {
+		return engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "watchdog",
+			fmt.Sprintf("model handle %q is not loaded", handle), engine.WithDetail("handle", string(handle)))
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		report, err := h.Health(ctx, handle)
+		if err != nil {
+			return err
+		}
+		if observe != nil {
+			observe(report)
+		}
+		select {
+		case <-ctx.Done():
+			return engine.MapError("watchdog", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}

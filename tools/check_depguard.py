@@ -186,14 +186,20 @@ def main() -> int:
 
             cases = [
                 (
+                    "engine/zz_depguard_smoke_allow_tmp.go",
+                    'package engine\n\nimport "github.com/LatentLink/quay/engine/sub"\n\nvar _ = sub.zzDepguardSmokeMarker\n',
+                    False,
+                    "",
+                ),
+                (
                     "engine/zz_depguard_smoke_tmp.go",
-                    'package engine\n\nimport _ "github.com/LatentLink/quay/runtime"\n',
+                    'package engine\n\nimport _ "github.com/LatentLink/quay/vendorfixture"\n',
                     True,
                     "depguard",
                 ),
                 (
                     "engine/zz_depguard_smoke_tmp.go",
-                    'package engine\n\nimport _ "github.com/LatentLink/quay/testkit"\n',
+                    'package engine\n\nimport _ "github.com/LatentLink/quay/adapters/driven/engine/llamacpp"\n',
                     True,
                     "depguard",
                 ),
@@ -356,6 +362,18 @@ def main() -> int:
                 (
                     "conformance/harnessports/zz_depguard_smoke_tmp_test.go",
                     'package harnessports_test\n\nimport (\n\t"testing"\n\n\t"github.com/LatentLink/quay/testkit"\n)\n\nfunc TestSmoke(*testing.T) { _ = testkit.zzDepguardSmokeMarker }\n',
+                    False,
+                    "",
+                ),
+                (
+                    "adapters/driven/engine/mock/zz_depguard_smoke_tmp.go",
+                    'package mock\n\nimport "github.com/LatentLink/quay/engine"\n\nvar _ = engine.ContractVersion\n',
+                    False,
+                    "",
+                ),
+                (
+                    "adapters/driven/engine/mock/zz_depguard_smoke_tmp_test.go",
+                    'package mock_test\n\nimport (\n\t"testing"\n\n\t"github.com/LatentLink/quay/adapters/driven/engine/mock"\n)\n\nfunc TestSmoke(*testing.T) { _ = mock.New }\n',
                     False,
                     "",
                 ),
