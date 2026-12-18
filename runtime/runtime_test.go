@@ -117,6 +117,10 @@ func TestLifecycleHealthRestartShutdown(t *testing.T) {
 	if status, ok := host.ModelStatus(handle); !ok || status != runtime.ModelStatusReady {
 		t.Fatalf("ModelStatus() = %q, %v, want ready", status, ok)
 	}
+	modelID, ok := host.ModelIDForHandle(handle)
+	if !ok || modelID != engine.ModelID("mock-open-deep") {
+		t.Fatalf("ModelIDForHandle() = %q, %v, want mock-open-deep", modelID, ok)
+	}
 	health, err := host.Health(t.Context(), handle)
 	if err != nil || health.Status != engine.HealthReady {
 		t.Fatalf("Health() = %+v, %v", health, err)
@@ -152,6 +156,9 @@ func TestLifecycleHealthRestartShutdown(t *testing.T) {
 	}
 	if _, ok := host.ModelStatus(handle); ok {
 		t.Fatal("handle still present after Shutdown")
+	}
+	if _, ok := host.ModelIDForHandle(handle); ok {
+		t.Fatal("ModelIDForHandle still present after Shutdown")
 	}
 }
 

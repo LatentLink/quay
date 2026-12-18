@@ -28,8 +28,8 @@ Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.
 
 ## Status labels
 
-- **Current** — exists in Linkport today or Quay M1 (`engine/`, `runtime/`, mock adapter, testkit).
-- **Proposed** — defined in Quay’s requirements/architecture, not implemented yet (M2–M6).
+- **Current** — exists in Linkport today or Quay M1/M2 (`engine/`, `runtime/`, mock adapter, testkit, Linkport binding, composition constructors).
+- **Proposed** — defined in Quay’s requirements/architecture, not implemented yet (M3–M6).
 - **Gap** — no implementation or contract surface yet; needs a decision or new work.
 - **External** — intentionally outside Linkport and Quay: PASO P2P/overlay, coordination/control algorithms, policy/authority, simulation/TA3, etc.
 

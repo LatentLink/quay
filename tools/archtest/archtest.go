@@ -122,6 +122,7 @@ func policiesFor(importPath string) (production, test policy, ok bool) {
 		linkportContractRoot = LinkportPrefix + "/contract"
 		linkportPortsRoot    = LinkportPrefix + "/ports"
 		linkportEndpointRoot = LinkportPrefix + "/endpoint"
+		linkportTestkitRoot  = LinkportPrefix + "/testkit"
 	)
 
 	switch {
@@ -185,16 +186,17 @@ func policiesFor(importPath string) (production, test policy, ok bool) {
 			},
 		}
 		testPolicy := policy{
-			rule: "Linkport driving adapter tests may additionally import testkit only",
+			rule: "Linkport driving adapter tests may additionally import Quay testkit, the reference mock adapter, and Linkport testkit",
 			allows: func(imp string) bool {
 				if isStdlib(imp) {
 					return true
 				}
 				if isModulePackage(imp) {
-					return hasPrefix(imp, engineRoot) || imp == runtimeRoot || hasPrefix(imp, testkitRoot) || hasPrefix(imp, linkportAdapterRoot)
+					return hasPrefix(imp, engineRoot) || imp == runtimeRoot || hasPrefix(imp, testkitRoot) ||
+						hasPrefix(imp, linkportAdapterRoot) || hasPrefix(imp, mockAdapterRoot)
 				}
 				if isLinkportPackage(imp) {
-					return hasPrefix(imp, linkportContractRoot) || hasPrefix(imp, linkportPortsRoot)
+					return hasPrefix(imp, linkportContractRoot) || hasPrefix(imp, linkportPortsRoot) || hasPrefix(imp, linkportTestkitRoot)
 				}
 				return false
 			},
@@ -331,7 +333,7 @@ func policiesFor(importPath string) (production, test policy, ok bool) {
 			},
 		}
 		testPolicy := policy{
-			rule: "composition tests may additionally import testkit",
+			rule: "composition tests may additionally import Quay testkit and Linkport testkit",
 			allows: func(imp string) bool {
 				if isStdlib(imp) {
 					return true
@@ -349,7 +351,8 @@ func policiesFor(importPath string) (production, test policy, ok bool) {
 				if isLinkportPackage(imp) {
 					return hasPrefix(imp, linkportContractRoot) ||
 						hasPrefix(imp, linkportPortsRoot) ||
-						hasPrefix(imp, linkportEndpointRoot)
+						hasPrefix(imp, linkportEndpointRoot) ||
+						hasPrefix(imp, linkportTestkitRoot)
 				}
 				return false
 			},

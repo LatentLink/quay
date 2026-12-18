@@ -11,42 +11,6 @@
 
 ## P2
 
-### Q2.1 — Linkport southbound binding
-
-- **ID:** `q2-linkport-binding`
-- **Tags:** m2, linkport, binding, integration
-- **Milestone:** M2
-- **Details:** Implement the Linkport southbound binding as a driving adapter in `adapters/driving/linkport/` over the Quay runtime public facade/`engine/` port for `AgentBackend.Interact`, `CapabilityProber`, `ResourceLinkTimeProvider` (link/time may delegate internally to injected PASO/edge provider), and `TrustProvider`; propagate session/context/turn metadata where supported; map engine/provider errors to Linkport structured errors; preserve visibility/isolation; no vendor/engine types in Linkport packages. Import only Linkport public `contract`/`ports` + Quay `engine/` + runtime facade (never Linkport endpoint/conformance/adapters/testkit, runtime subpackages, driven adapters, testkit, composition, cmd, or vendor libs). Note Linkport enforcement consequences for resource/trust reports and partial `TrustEvidence.quarantined` containment path. Wire remaining Linkport providers (`MemoryStore`, `EventSink`, `SimulationProvider`) as M3/M4 capabilities land. Manifest/profile construction/registration is composition-root work, not binding work.
-- **Files:** `adapters/driving/linkport/`, tests; Linkport dependency pin in `go.mod`
-- **Acceptance:** `RT-29`, `RT-34`, `IF-02`; offline tests with Linkport contracts/testkit/mocks; manifest/probe invariants respected (declared capabilities only, probe result reason/environment/checked_at, one probe per declared capability); no Linkport endpoint wiring or P2P/inference routing coupling; no global state; `task archtest`/depguard clean.
-- **Verification:** `go test -race ./...`; binding negative/error/visibility tests; `task check`.
-- **Blocked by:** M1 gate
-- **Blocked:** —
-
-### Q2.2 — Composition roots and deployment boundary
-
-- **ID:** `q2-composition-roots`
-- **Tags:** m2, composition, deployment, integration
-- **Milestone:** M2
-- **Details:** Implement explicit library composition constructors in `composition/` for embedded runtime use and optional thin host-local service/composition root (`cmd/quay/` if selected), constructing/validating/registering `CapabilityManifest`/`ProfileDeclaration` via `LifecyclePort` and registering Quay-backed service ports via `ServiceRegistryPort`, wiring Linkport endpoint/plugs, runtime facade, engine adapters, authority/telemetry hooks, resource/trust providers, and external PASO transport boundary with no hidden global singletons. Composition/wiring only: no business logic; import Linkport public `contract`/`ports`/`endpoint`, Quay public packages; no third-party transport/vendor libraries. Confirm no microservice mandate and no runtime/P2P coupling.
-- **Files:** `composition/`, optional `cmd/quay/`, tests/docs
-- **Acceptance:** `RT-01`, `RT-06`, `RT-35`, `IF-15`, `IF-16`; embedded/host-local modes preserve Linkport northbound semantics and session isolation; manifest/profile/service registration ownership explicit; explicit wiring only; composition not imported by core/adapters/conformance production/testkit; no P2P routing/discovery in runtime; `task archtest`/depguard clean.
-- **Verification:** composition/integration tests; `go test -race ./...`; `task check`.
-- **Blocked by:** M1 gate; `q2-linkport-binding`
-- **Blocked:** —
-
-### Q2.3 — Linkport contract extension decisions and gap tracking
-
-- **ID:** `q2-contract-gaps`
-- **Tags:** m2, linkport, contract, docs, decisions
-- **Milestone:** M2
-- **Details:** Record/decide Linkport contract extension candidates (streaming/usage, session/context/turn propagation, memory metadata/query/rollback and declared-but-unbacked memory ops, telemetry emission/fan-in, typed deep-hook metadata, live-probe/manifest fields, manifest vs ServiceDescriptor metadata scope, trust/request idempotency) with runtime-local defaults and open questions; keep `linkport-mapping`/interface docs current. No contract changes without explicit decision.
-- **Files:** `docs/reference/linkport-mapping.md`, `docs/requirements/interface-requirements.md`, `docs/planning/open-questions.md`, ADR if needed
-- **Acceptance:** Each gap has an owner/decision status; runtime-local vs Linkport-extension path documented; no hidden contract forks; docs/traceability updated; interface decisions align with later milestone interface requirements without re-homing requirement IDs.
-- **Verification:** `task docs:links`; `task check`.
-- **Blocked by:** M1 gate
-- **Blocked:** —
-
 ### Q3.1 — Session/context/KV/memory and observation/shared-artifact substrate
 
 - **ID:** `q3-session-context`

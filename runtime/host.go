@@ -139,6 +139,17 @@ func (h *Host) ModelStatus(handle engine.ModelHandle) (ModelStatus, bool) {
 	return entry.status, true
 }
 
+// ModelIDForHandle reports the model ID that owns a loaded model handle.
+func (h *Host) ModelIDForHandle(handle engine.ModelHandle) (engine.ModelID, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.closed {
+		return "", false
+	}
+	id, ok := h.handles[handle]
+	return id, ok
+}
+
 // EffectiveConfig returns the normalized configuration recorded by this host.
 func (h *Host) EffectiveConfig() EffectiveConfig {
 	return h.effective

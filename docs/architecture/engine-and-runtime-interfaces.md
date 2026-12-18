@@ -6,7 +6,7 @@ tags: [quay, architecture, engine, runtime, linkport, contracts, interface]
 
 # Engine and Runtime Interfaces
 
-This note specifies how Quay interfaces with Linkport and inference engines: the boundary contracts, what data crosses each boundary, and why. The M1 Go contract is implemented in `engine/`, runtime facade in `runtime/`, reference adapter in `adapters/driven/engine/mock/`, and test fakes in `testkit/`; the exact signatures and conventions are recorded in [ADR-0002](decisions/ADR-0002-engine-runtime-boundary.md). Requirement IDs are in [Interface Requirements](../requirements/interface-requirements.md) (`IF-*`), [Runtime Requirements](../requirements/runtime-requirements.md) (`RT-*`), and [Engine Requirements](../requirements/engine-requirements.md) (`ENG-*`).
+This note specifies how Quay interfaces with Linkport and inference engines: the boundary contracts, what data crosses each boundary, and why. The M1 Go contract is implemented in `engine/`, runtime facade in `runtime/`, reference adapter in `adapters/driven/engine/mock/`, and test fakes in `testkit/`; M2 implements the Linkport driving binding in `adapters/driving/linkport/` and explicit composition constructors in `composition/`. The exact signatures and conventions are recorded in [ADR-0002](decisions/ADR-0002-engine-runtime-boundary.md). Requirement IDs are in [Interface Requirements](../requirements/interface-requirements.md) (`IF-*`), [Runtime Requirements](../requirements/runtime-requirements.md) (`RT-*`), and [Engine Requirements](../requirements/engine-requirements.md) (`ENG-*`).
 
 ## 1. Boundary overview
 

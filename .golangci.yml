@@ -101,9 +101,11 @@ linters:
             - github.com/LatentLink/quay/engine
             - github.com/LatentLink/quay/runtime$
             - github.com/LatentLink/quay/adapters/driving/linkport
+            - github.com/LatentLink/quay/adapters/driven/engine/mock
             - github.com/LatentLink/quay/testkit
             - github.com/LatentLink/linkport/contract
             - github.com/LatentLink/linkport/ports
+            - github.com/LatentLink/linkport/testkit
         adapters-driving:
           list-mode: lax
           files:
@@ -301,6 +303,7 @@ linters:
             - github.com/LatentLink/linkport/contract
             - github.com/LatentLink/linkport/ports
             - github.com/LatentLink/linkport/endpoint
+            - github.com/LatentLink/linkport/testkit
         cmd:
           list-mode: strict
           files:
@@ -315,6 +318,7 @@ linters:
             - github.com/LatentLink/linkport/contract
             - github.com/LatentLink/linkport/ports
             - github.com/LatentLink/linkport/endpoint
+            - github.com/LatentLink/linkport/testkit
         tools:
           list-mode: strict
           files:

@@ -91,7 +91,7 @@ func (h *Host) Watchdog(ctx context.Context, handle engine.ModelHandle, interval
 func (h *Host) Shutdown(ctx context.Context) error
 ```
 
-Diagnostics/configuration not required by the subject interface are runtime-local: `Host.Models() []engine.ModelDescriptor`, `Host.ModelStatus(engine.ModelHandle) (ModelStatus, bool)`, `Host.EffectiveConfig() EffectiveConfig`. `Config`/`EffectiveConfig` record environment/runtime version, parallel slots, per-slot context window and multiplication, truncation/discard policy, prompt-cache mode, and fixed safety boundary flags (`FixedModels=true`, `HiddenLearning=false`, `EgressAllowed=false`); in M1 these records are recorded rather than enforced (admission/context/cache/scheduling enforcement lands in M3–M5), and the safety flags state the boundary rather than providing an enforcement sandbox.
+Diagnostics/configuration not required by the subject interface are runtime-local: `Host.Models() []engine.ModelDescriptor`, `Host.ModelStatus(engine.ModelHandle) (ModelStatus, bool)`, `Host.ModelIDForHandle(engine.ModelHandle) (engine.ModelID, bool)`, `Host.EffectiveConfig() EffectiveConfig`. `Config`/`EffectiveConfig` record environment/runtime version, parallel slots, per-slot context window and multiplication, truncation/discard policy, prompt-cache mode, and fixed safety boundary flags (`FixedModels=true`, `HiddenLearning=false`, `EgressAllowed=false`); in M1 these records are recorded rather than enforced (admission/context/cache/scheduling enforcement lands in M3–M5), and the safety flags state the boundary rather than providing an enforcement sandbox.
 
 ### 4. State, concurrency, lifecycle, and error conventions
 
