@@ -3,6 +3,7 @@
 Local, DICE-aligned inference runtime and engine wrapper for Linkport adaptors — model/session lifecycle, resource-aware scheduling, heterogeneous open/closed engines, control hooks, containment, and telemetry.
 
 - Documentation: [`docs/Home.md`](docs/Home.md)
+- Architecture: [`docs/architecture/ports-and-adapters.md`](docs/architecture/ports-and-adapters.md) and [`ADR-0001`](docs/architecture/decisions/ADR-0001-ports-and-adapters.md)
 - Roadmap: [`ROADMAP.md`](ROADMAP.md)
 - Task queue: [`TASKS.md`](TASKS.md)
 

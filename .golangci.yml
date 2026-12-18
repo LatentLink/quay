@@ -22,17 +22,309 @@ linters:
     - unconvert
   settings:
     depguard:
-      # Baseline module boundary; add scoped architecture rules once packages exist.
+      # Architecture dependency rules (docs/architecture/ports-and-adapters.md,
+      # ADR-0001). depguard matches allow/deny entries as byte prefixes and file
+      # globs against absolute paths; tools/archtest is segment-aware and is
+      # authoritative for exact package/facade boundaries and all build
+      # constraints. Both are checked by task check.
       rules:
-        main:
+        engine:
           list-mode: strict
           files:
-            - "**/*.go"
+            - "**/engine/{**/,}*.go"
+            - "!**/engine/{**/,}*_test.go"
+            - "!**/adapters/driven/engine/{**/,}*.go"
+            - "!**/adapters/driven/engine/{**/,}*_test.go"
           allow:
             - $gostd
-            - github.com/LatentLink/quay
-            - github.com/LatentLink/linkport
+            - github.com/LatentLink/quay/engine
+        engine-tests:
+          list-mode: strict
+          files:
+            - "**/engine/{**/,}*_test.go"
+            - "!**/adapters/driven/engine/{**/,}*.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/testkit
+        runtime:
+          list-mode: strict
+          files:
+            - "**/runtime/{**/,}*.go"
+            - "!**/runtime/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime
+        runtime-tests:
+          list-mode: strict
+          files:
+            - "**/runtime/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime
+            - github.com/LatentLink/quay/testkit
+            - github.com/LatentLink/quay/adapters/driven/engine/mock
+        adapters-root:
+          list-mode: strict
+          files:
+            - "**/adapters/*.go"
+            - "**/adapters/driving/*.go"
+            - "**/adapters/driven/*.go"
+          allow:
+            - $gostd
+        adapters-driven-engine-root:
+          list-mode: strict
+          files:
+            - "**/adapters/driven/engine/*.go"
+          allow:
+            - $gostd
+        adapters-driving-linkport:
+          list-mode: strict
+          files:
+            - "**/adapters/driving/linkport/{**/,}*.go"
+            - "!**/adapters/driving/linkport/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+            - github.com/LatentLink/quay/adapters/driving/linkport
+            - github.com/LatentLink/linkport/contract
+            - github.com/LatentLink/linkport/ports
+        adapters-driving-linkport-tests:
+          list-mode: strict
+          files:
+            - "**/adapters/driving/linkport/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+            - github.com/LatentLink/quay/adapters/driving/linkport
+            - github.com/LatentLink/quay/testkit
+            - github.com/LatentLink/linkport/contract
+            - github.com/LatentLink/linkport/ports
+        adapters-driving:
+          list-mode: lax
+          files:
+            - "**/adapters/driving/**/*.go"
+            - "!**/adapters/driving/**/*_test.go"
+            - "!**/adapters/driving/linkport/{**/,}*.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+          deny:
+            - pkg: github.com/LatentLink/quay/runtime/
+              desc: driving adapters may import only the runtime public facade, not runtime subpackages
+            - pkg: github.com/LatentLink/quay/adapters/driving
+              desc: non-Linkport driving adapters must not import another driving adapter
+            - pkg: github.com/LatentLink/quay/adapters/driven
+              desc: driving adapters must not import driven adapters
+            - pkg: github.com/LatentLink/quay/conformance
+              desc: driving adapters must not import conformance
+            - pkg: github.com/LatentLink/quay/testkit
+              desc: production driven/driving adapters must not import testkit
+            - pkg: github.com/LatentLink/quay/composition
+              desc: driving adapters must not import composition
+            - pkg: github.com/LatentLink/quay/cmd
+              desc: driving adapters must not import cmd
+            - pkg: github.com/LatentLink/quay/tools
+              desc: adapters must not import tools
+            - pkg: github.com/LatentLink/quay$
+              desc: adapters must not import the module root package
+            - pkg: github.com/LatentLink/linkport
+              desc: only the Linkport binding adapter may import Linkport public packages
+        adapters-driving-tests:
+          list-mode: lax
+          files:
+            - "**/adapters/driving/**/*_test.go"
+            - "!**/adapters/driving/linkport/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+            - github.com/LatentLink/quay/testkit
+          deny:
+            - pkg: github.com/LatentLink/quay/runtime/
+              desc: driving adapter tests may import only the runtime public facade, not runtime subpackages
+            - pkg: github.com/LatentLink/quay/adapters/driven
+              desc: driving adapter tests must not import driven adapters
+            - pkg: github.com/LatentLink/quay/conformance
+              desc: driving adapters must not import conformance
+            - pkg: github.com/LatentLink/quay/composition
+              desc: driving adapters must not import composition
+            - pkg: github.com/LatentLink/quay/cmd
+              desc: driving adapters must not import cmd
+            - pkg: github.com/LatentLink/quay/tools
+              desc: adapters must not import tools
+            - pkg: github.com/LatentLink/quay$
+              desc: adapters must not import the module root package
+            - pkg: github.com/LatentLink/linkport
+              desc: only the Linkport binding adapter may import Linkport public packages
+        adapters-driven:
+          list-mode: lax
+          files:
+            - "**/adapters/driven/**/*.go"
+            - "!**/adapters/driven/**/*_test.go"
+            - "!**/adapters/driven/engine/*.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+          deny:
+            - pkg: github.com/LatentLink/quay/runtime
+              desc: driven adapters must not import runtime core
+            - pkg: github.com/LatentLink/quay/adapters/driving
+              desc: driven adapters must not import driving adapters
+            - pkg: github.com/LatentLink/quay/adapters/driven
+              desc: production driven adapters must not import another driven adapter
+            - pkg: github.com/LatentLink/quay/conformance
+              desc: driven adapters must not import conformance
+            - pkg: github.com/LatentLink/quay/testkit
+              desc: production driven adapters must not import testkit
+            - pkg: github.com/LatentLink/quay/composition
+              desc: driven adapters must not import composition
+            - pkg: github.com/LatentLink/quay/cmd
+              desc: driven adapters must not import cmd
+            - pkg: github.com/LatentLink/quay/tools
+              desc: adapters must not import tools
+            - pkg: github.com/LatentLink/quay$
+              desc: adapters must not import the module root package
+            - pkg: github.com/LatentLink/linkport
+              desc: driven adapters must remain Linkport-independent
+        adapters-driven-tests:
+          list-mode: lax
+          files:
+            - "**/adapters/driven/**/*_test.go"
+            - "!**/adapters/driven/engine/*.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/testkit
+          deny:
+            - pkg: github.com/LatentLink/quay/runtime
+              desc: driven adapter tests must not import runtime core
+            - pkg: github.com/LatentLink/quay/adapters/driving
+              desc: driven adapters must not import driving adapters
+            - pkg: github.com/LatentLink/quay/conformance
+              desc: driven adapters must not import conformance
+            - pkg: github.com/LatentLink/quay/composition
+              desc: driven adapters must not import composition
+            - pkg: github.com/LatentLink/quay/cmd
+              desc: driven adapters must not import cmd
+            - pkg: github.com/LatentLink/quay/tools
+              desc: adapters must not import tools
+            - pkg: github.com/LatentLink/quay$
+              desc: adapters must not import the module root package
+            - pkg: github.com/LatentLink/linkport
+              desc: driven adapters must remain Linkport-independent
+        conformance-harnessports:
+          list-mode: strict
+          files:
+            - "**/conformance/harnessports/{**/,}*.go"
+            - "!**/conformance/harnessports/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/conformance/harnessports
+        conformance-harnessports-tests:
+          list-mode: strict
+          files:
+            - "**/conformance/harnessports/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/conformance/harnessports
+            - github.com/LatentLink/quay/testkit
+        conformance:
+          list-mode: strict
+          files:
+            - "**/conformance/{**/,}*.go"
+            - "!**/conformance/harnessports/{**/,}*.go"
+            - "!**/conformance/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/conformance
+        conformance-tests:
+          list-mode: strict
+          files:
+            - "**/conformance/{**/,}*_test.go"
+            - "!**/conformance/harnessports/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+            - github.com/LatentLink/quay/conformance
+            - github.com/LatentLink/quay/testkit
+            - github.com/LatentLink/quay/adapters/driven/engine/mock
+            - github.com/LatentLink/quay/adapters/driven/engine/llamacpp
+            - github.com/LatentLink/quay/adapters/driven/engine/closedprovider
+            - github.com/LatentLink/quay/adapters/driving/linkport
+            - github.com/LatentLink/linkport/contract
+            - github.com/LatentLink/linkport/ports
+            - github.com/LatentLink/linkport/endpoint
+        testkit:
+          list-mode: strict
+          files:
+            - "**/testkit/{**/,}*.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/conformance/harnessports
+            - github.com/LatentLink/quay/testkit
+        composition:
+          list-mode: strict
+          files:
+            - "**/composition/{**/,}*.go"
+            - "!**/composition/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+            - github.com/LatentLink/quay/adapters
+            - github.com/LatentLink/quay/composition
+            - github.com/LatentLink/linkport/contract
+            - github.com/LatentLink/linkport/ports
+            - github.com/LatentLink/linkport/endpoint
+        composition-tests:
+          list-mode: strict
+          files:
+            - "**/composition/{**/,}*_test.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+            - github.com/LatentLink/quay/adapters
+            - github.com/LatentLink/quay/composition
+            - github.com/LatentLink/quay/testkit
+            - github.com/LatentLink/linkport/contract
+            - github.com/LatentLink/linkport/ports
+            - github.com/LatentLink/linkport/endpoint
+        cmd:
+          list-mode: strict
+          files:
+            - "**/cmd/{**/,}*.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/engine
+            - github.com/LatentLink/quay/runtime$
+            - github.com/LatentLink/quay/adapters
+            - github.com/LatentLink/quay/composition
+            - github.com/LatentLink/quay/testkit
+            - github.com/LatentLink/linkport/contract
+            - github.com/LatentLink/linkport/ports
+            - github.com/LatentLink/linkport/endpoint
+        tools:
+          list-mode: strict
+          files:
+            - "**/tools/{**/,}*.go"
+          allow:
+            - $gostd
+            - github.com/LatentLink/quay/tools
   exclusions:
+    # Standard generated-file exclusion applies to depguard too; tools/archtest
+    # still checks generated files' import graph.
     generated: strict
     presets:
       - comments

@@ -17,28 +17,29 @@ external TA1/TA2/authority/TA3
 Linkport endpoint / adaptor (contract + ports + endpoint + audit)
         │  southbound provider ports  (IF-01..IF-08, IF-12)
         ▼
-Quay Linkport binding (linkportadapter; Quay-owned implementation)
-        │  runtime API (sessions, context/KV/memory, resources, control, telemetry)
+Quay Linkport binding (adapters/driving/linkport; driving adapter)
+        │  runtime public API (sessions, context/KV/memory, resources, control, telemetry)
         ▼
-Quay runtime core
+Quay runtime core (runtime/)
   sessions/turns, context assembly/KV/memory, role/control state,
   scheduling/resources, containment/stop, probes, telemetry, assumptions
-        │  Quay engine adapter contract (IF-09/IF-10; Quay-owned)
+        │  engine/ driven port + contract (IF-09/IF-10; Quay-owned)
         ▼
-Engine adapter(s)  ── vendor/process/IPC/FFI/API ──►  engine/provider
-  (mock, llama.cpp reference, closed provider, analytic/non-ML)
+Engine adapter(s) (adapters/driven/engine/*)  ── vendor/process/IPC/FFI/API ──►  engine/provider
+  (mock reference, llama.cpp, closed/shallow provider, analytic/non-ML)
 ```
 
 Boundary rules:
 
 - **Linkport owns the contract/ports/endpoint/gates/audit and conformance harness.** Quay depends on Linkport; Linkport never imports Quay or engine/vendor types (`IF-01`).
-- **Quay runtime is not the northbound contract.** Its public/runtime API is a backend/consumer of Linkport southbound ports and a host for engine adapters (`RT-02`, `RT-34`, `RT-35`).
-- **Engine adapters own provider mechanics** (tokenization, model formats, devices, IPC/FFI/API); vendor types/errors stay behind the adapter (`IF-09`, `ENG-10`, `ENG-14`).
+- **Quay follows Ports and Adapters** ([Ports and Adapters Architecture](ports-and-adapters.md), [ADR-0001](decisions/ADR-0001-ports-and-adapters.md)): `runtime/` is the core hexagon, `engine/` is the pure engine contract/driven port, `adapters/driving/linkport/` is the Linkport driving adapter, `adapters/driven/engine/*` are engine driven adapters, `conformance/` is a separate hexagon, and `composition/`/`cmd/quay/` are composition roots.
+- **Quay runtime is not the northbound contract.** Its public/runtime API is a backend/consumer of Linkport southbound ports and a host for engine adapters (`RT-02`, `RT-34`, `RT-35`). `engine/` and `runtime/` import no Linkport packages; only the driving binding and composition roots/tests import Linkport public packages.
+- **Engine adapters own provider mechanics** (tokenization, model formats, devices, IPC/FFI/API); vendor types/errors stay behind the adapter (`IF-09`, `ENG-10`, `ENG-14`). Driven adapters import `engine/` and provider libraries only, never runtime core or Linkport.
 - **P2P is external.** Linkport’s P2P bridge/PASO carry coordination/inter-agent mediation frames only; Quay/runtime/engine never embed transport/routing/discovery or route inference/service calls over P2P by default (`IF-15`).
 
 ## 2. Linkport southbound binding (Quay implements)
 
-Quay provides a Linkport binding in `linkportadapter/` (final package path confirmed in the M1 ADR) implementing the southbound ports against a runtime instance. Linkport ports remain canonical.
+Quay provides a Linkport binding as a driving adapter in `adapters/driving/linkport/` implementing the southbound ports against the runtime public facade. Linkport ports remain canonical. The binding imports Linkport public `contract`/`ports` plus Quay `engine/` and the `runtime` facade only — never Linkport `endpoint`/`conformance`/adapters/testkit, runtime implementation subpackages, concrete engine adapters, testkit, composition, cmd, or vendor libraries.
 
 | Linkport port / contract | Quay binding responsibility | Current Linkport surface and gap | Requirement |
 |---|---|---|---|
@@ -63,7 +64,7 @@ Quay provides a Linkport binding in `linkportadapter/` (final package path confi
 
 ## 3. Quay engine adapter contract (Quay-owned)
 
-This is the internal contract between Quay runtime and engines/providers. It is deliberately not Linkport’s northbound or southbound contract, though engine adapters such as Linkport’s `opendeep`/`closedshallow` inform its shape. Exact Go signatures are an M1 ADR/task; the required semantic surface is below.
+This is the internal contract between Quay runtime and engines/providers, defined in the pure `engine/` package as Quay’s contract + driven port. It is deliberately not Linkport’s northbound or southbound contract, though engine adapters such as Linkport’s `opendeep`/`closedshallow` inform its shape. `engine/` imports only the standard library/engine subpackages (no runtime, Linkport, adapter, conformance, testkit, or vendor imports); `runtime/` consumes it. Concrete adapters live under `adapters/driven/engine/*`. Exact Go signatures are an M1 ADR/task; the required semantic surface is below.
 
 ### 3.1 Model/engine lifecycle and registry
 
@@ -95,7 +96,7 @@ This is the internal contract between Quay runtime and engines/providers. It is 
 
 ### 3.5 Conformance
 
-The engine adapter contract must be testable independently of the runtime and Linkport endpoint: mock engine, reference adapters, fault injection, live probe honesty, streaming/cancel, session isolation, deep-hook metadata/handles, resource/error mapping, determinism metadata, containment/stop, and closed/shallow deep refusal; offline and without live models/network (`IF-14`, `ENG-13`, `ENG-15`). The suite is Quay-owned/engine-adapter-oriented; Linkport’s harness validates contract/adaptor compliance (`LP-REQ-020`), not engine conformance or mission performance.
+The engine adapter contract must be testable independently of the runtime and Linkport endpoint: mock engine, reference adapters, fault injection, live probe honesty, streaming/cancel, session isolation, deep-hook metadata/handles, resource/error mapping, determinism metadata, containment/stop, and closed/shallow deep refusal; offline and without live models/network (`IF-14`, `ENG-13`, `ENG-15`). Quay’s suite is a separate conformance hexagon (`conformance/` + `conformance/harnessports/`): production code imports only `engine/`/conformance packages; an optional subject-agnostic conformance testdriver under `conformance/` depends only on harnessports/engine and conformance tests wire the runtime facade into it via Go structural interfaces; test files may wire the runtime facade/reference adapters/testkit/Linkport public packages for scenarios, never runtime internals. The suite is Quay-owned/engine-adapter-oriented; Linkport’s harness validates contract/adaptor compliance (`LP-REQ-020`), not engine conformance or mission performance.
 
 ## 4. Control, role, and guarantee interfaces
 
@@ -129,12 +130,14 @@ TA3/metric definitions and ground truth remain external; Quay emits observables 
 | How are actions/effects gated? | Linkport `SimulationProvider`, `AuthorityPort`, `ConstraintEvaluator`, `ModePort` | Quay never executes effects or decides policy (`IF-08`, `IF-12`). |
 | How is telemetry/audit emitted? | Linkport `EventSink` (endpoint→sink; Quay can implement it as fan-in sink) or new southbound runtime emission port + events/audit contracts | Direction/fan-in decision open (`IF-06`); no existing southbound port carries runtime telemetry. |
 | How are resources/link/time/trust reported? | Linkport `ResourceLinkTimeProvider`/`TrustProvider` ← Quay/PASO edge | Policy/attestation external (`IF-07`). |
-| How do engines talk to runtime? | Quay engine adapter contract (`IF-09`/`IF-10`) | Engine-neutral; vendor mechanics isolated; mock + llama.cpp reference + closed provider adapter. |
+| How do engines talk to runtime? | `engine/` engine contract/port (`IF-09`/`IF-10`) → `adapters/driven/engine/*` | Engine-neutral; vendor mechanics isolated; mock reference + llama.cpp + closed provider adapters. |
 | How do peers communicate? | Linkport P2P bridge → external PASO P2P/overlay | Coordination/inter-agent frames only; no service/inference calls by default (`IF-15`). |
 | How is deployment wired? | Composition root (embedded or host-local service) | No hidden global singletons; no central planner (`IF-16`). |
 
 ## Related notes
 
+- [Ports and Adapters Architecture](ports-and-adapters.md)
+- [ADR-0001: Ports and Adapters Architecture](decisions/ADR-0001-ports-and-adapters.md)
 - [Interface Requirements](../requirements/interface-requirements.md)
 - [Composition and Deployment](overview.md)
 - [Scenario Pipeline](scenario-pipeline.md)

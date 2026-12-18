@@ -10,7 +10,8 @@ Quay and Linkport current-vs-proposed status across the open/deep scenarios. **C
 
 | Layer capability | Current Linkport | Proposed Quay/runtime | Remaining gap |
 |---|---|---|---|
-| Importable contract/ports/endpoint | Yes | Depends on Linkport | Version/tag and Quay binding package |
+| Importable contract/ports/endpoint | Yes | Depends on Linkport | Version/tag; Quay driving binding package `adapters/driving/linkport/` |
+| Quay package architecture / dependency enforcement | Ports and adapters pattern + depguard/archtest in Linkport | Quay ports-and-adapters layout (ADR-0001), `tools/archtest/`, depguard rules; implementation pending | `engine/`, `runtime/`, adapters, conformance, testkit, composition packages not yet implemented |
 | Session/KV/context/memory isolation | `InteractionRequest` carries session/context; `SessionState` has timestamps/visibility/refs; `MemoryEntry` = key/value/version/provenance | Rich session/context/KV/memory mechanics; adapter→engine session/context propagation | Memory API extension for timestamp/visibility/taint/query/rollback; engine adapters drop session/context metadata |
 | Capability manifests/probes | Manifest/profile/probe contract (including `ProfileDeclaration`, probe↔manifest invariants) + open/closed reference adapters; current `opendeep` probes report configured hooks with constant evidence; `CapabilityManifest` lacks native context-window/token-throughput fields; `ServiceDescriptor` carries latency/freshness/validity/timebase/resources/link/telemetry/limitations/per-service profile | Live model/engine/resource/session probes with real evidence | Quay live probes; composition-root manifest/profile registration; context-window/token-throughput extension if needed |
 | Open/deep hooks | Concrete `opendeep` adapter exposes logits/activations/KV/steer; public ports only capability probes; flat payloads lack shape/position/vocab/dtype metadata; only KVState/Steer carry session | Control-hook bridge/capability-gated hooks; typed metadata + session/turn handles | Public optional control-hook port or runtime-local bridge; hook metadata/session-handle extension; per-service mixed profiles |
@@ -25,6 +26,7 @@ Quay and Linkport current-vs-proposed status across the open/deep scenarios. **C
 
 ## Related notes
 
+- [Ports and adapters architecture](../architecture/ports-and-adapters.md)
 - [Open/deep scenarios](../architecture/open-deep-scenarios.md)
 - [Linkport mapping and gaps](../reference/linkport-mapping.md)
 - [Open questions and decisions](open-questions.md)

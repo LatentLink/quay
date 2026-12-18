@@ -10,6 +10,8 @@ Quay runtime/engine boundaries, composition with Linkport, state/coordination bo
 
 ## Contents
 
+- [Ports and Adapters Architecture](ports-and-adapters.md) — Quay’s hexagon, package layout, dependency rules, driving/driven adapters, conformance/testkit separation, enforcement
+- [ADR-0001: Ports and Adapters Architecture](decisions/ADR-0001-ports-and-adapters.md) — decision record for package layout and dependency rules
 - [Overview and composition](overview.md) — terms/boundaries, DICE local-adaptor vs Linkport plugs, composition/deployment shape, ownership matrix, deployment defaults
 - [Engine and Runtime Interfaces](engine-and-runtime-interfaces.md) — Linkport southbound binding, Quay-owned engine adapter contract, deep hooks, control/guarantee, telemetry, simulation/authority boundaries, conformance
 - [Consensus and state boundaries](consensus-and-state-boundaries.md) — consensus ownership, capability-state discovery, no authoritative global team-view memory

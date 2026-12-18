@@ -12,7 +12,7 @@ Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport a
 
 | Area | Purpose | Start here |
 |---|---|---|
-| **Architecture** | Boundaries, composition/deployment, consensus/state boundaries, scenario pipeline, open/deep scenario validation | [Architecture Home](architecture/Home.md) |
+| **Architecture** | Ports/adapters layout and dependency rules, boundaries, composition/deployment, consensus/state boundaries, scenario pipeline, open/deep scenario validation | [Architecture Home](architecture/Home.md) |
 | **Requirements** | Canonical runtime (`RT-*`), engine (`ENG-*`), and interface (`IF-*`) requirements | [Requirements Home](requirements/Home.md) |
 | **Program** | DICE properties/alignment, DICE coverage matrix, and source index | [Program Home](program/Home.md) |
 | **Reference** | Linkport southbound mapping/gaps, battlefield/transition constraints, and Ollama pattern exploration | [Reference Home](reference/Home.md) |
@@ -22,7 +22,7 @@ Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.
 
 ## Recommended paths
 
-- **Runtime implementer:** [Architecture Home](architecture/Home.md) → [Overview and composition](architecture/overview.md) → [Engine and Runtime Interfaces](architecture/engine-and-runtime-interfaces.md) → [Runtime requirements](requirements/runtime-requirements.md) → [Linkport mapping](reference/linkport-mapping.md).
+- **Runtime implementer:** [Architecture Home](architecture/Home.md) → [Ports and Adapters Architecture](architecture/ports-and-adapters.md) → [Overview and composition](architecture/overview.md) → [Engine and Runtime Interfaces](architecture/engine-and-runtime-interfaces.md) → [Runtime requirements](requirements/runtime-requirements.md) → [Linkport mapping](reference/linkport-mapping.md).
 - **Engine adapter implementer:** [Engine requirements](requirements/engine-requirements.md) → [Interface requirements](requirements/interface-requirements.md) → [Engine and Runtime Interfaces](architecture/engine-and-runtime-interfaces.md) → [Linkport mapping](reference/linkport-mapping.md).
 - **Architect / evaluator:** [DICE alignment](program/dice-alignment.md) → [DICE coverage matrix](program/dice-coverage-matrix.md) → [Scenario pipeline](architecture/scenario-pipeline.md) → [Open/deep scenarios](architecture/open-deep-scenarios.md) → [Roadmap](../ROADMAP.md).
 

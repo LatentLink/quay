@@ -6,7 +6,7 @@ tags: [quay, reference, linkport, ports, gaps]
 
 # Linkport Mapping and Gaps
 
-Linkport southbound contract mapping and concrete gaps for Quay. Linkport remains the source of truth for its contract and ports. P2P/overlay bridge integration details are in [PASO Linkport bridge integration](https://github.com/LatentLink/paso/blob/main/docs/architecture/linkport-bridge-integration.md). The interface contract design and requirements covering what Quay communicates with Linkport/engines and for what are in [Engine and Runtime Interfaces](../architecture/engine-and-runtime-interfaces.md) and [Interface Requirements](../requirements/interface-requirements.md).
+Linkport southbound contract mapping and concrete gaps for Quay. Linkport remains the source of truth for its contract and ports. P2P/overlay bridge integration details are in [PASO Linkport bridge integration](https://github.com/LatentLink/paso/blob/main/docs/architecture/linkport-bridge-integration.md). The interface contract design and requirements covering what Quay communicates with Linkport/engines and for what are in [Engine and Runtime Interfaces](../architecture/engine-and-runtime-interfaces.md) and [Interface Requirements](../requirements/interface-requirements.md). Quay’s Linkport binding is the driving adapter `adapters/driving/linkport/`; `engine/` and `runtime/` remain Linkport-independent per [Ports and Adapters Architecture](../architecture/ports-and-adapters.md) and [ADR-0001](../architecture/decisions/ADR-0001-ports-and-adapters.md).
 
 | Linkport contract/port | Runtime/engine responsibility | Current gap or note |
 |---|---|---|
@@ -24,6 +24,7 @@ Linkport southbound contract mapping and concrete gaps for Quay. Linkport remain
 
 ## Related notes
 
+- [Ports and adapters architecture](../architecture/ports-and-adapters.md)
 - [Interface requirements](../requirements/interface-requirements.md)
 - [Engine and Runtime Interfaces](../architecture/engine-and-runtime-interfaces.md)
 - [Runtime requirements](../requirements/runtime-requirements.md)

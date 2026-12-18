@@ -53,6 +53,11 @@ tasks:
       - 'echo "goimports (pinned): {{.GOIMPORTS_VERSION}}"'
       - 'echo "actionlint (pinned): {{.ACTIONLINT_VERSION}}"'
 
+  archtest:
+    desc: Run architecture dependency tests
+    cmds:
+      - go test ./tools/...
+
   fmt:
     desc: Format Go code (gofmt + goimports)
     deps: [tools]
@@ -87,6 +92,12 @@ tasks:
     deps: [tools]
     cmds:
       - "\"{{.TOOLS_BIN}}/golangci-lint\" run ./..."
+
+  lint:smoke:
+    desc: Verify depguard rules reject forbidden imports and allow sanctioned imports
+    deps: [tools]
+    cmds:
+      - python3 tools/check_depguard.py
 
   test:
     desc: Run unit tests
@@ -131,7 +142,7 @@ tasks:
   clean:
     desc: Remove local tools and coverage artifacts
     cmds:
-      - rm -rf .bin coverage.out coverage.html
+      - rm -rf .bin coverage.out coverage.html zz_depguard_*
 
   check:
     desc: Run the full local quality gate
@@ -140,6 +151,8 @@ tasks:
       - task: tidy:check
       - task: vet
       - task: lint
+      - task: lint:smoke
+      - task: archtest
       - task: test:race
       - task: build
       - task: workflows

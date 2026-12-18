@@ -32,3 +32,6 @@ go.work.sum
 .idea/
 .obsidian/
 .DS_Store
+
+# Temporary depguard smoke fixtures (cleaned by tools/check_depguard.py)
+zz_depguard_*

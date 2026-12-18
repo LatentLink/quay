@@ -16,10 +16,14 @@ DICE requires no particular runtime wrapper or engine product; this note is engi
 
 **Recommendation:** build the **runtime wrapper first** with a narrow, strong engine-adapter seam and a reference llama.cpp adapter. Keep llama.cpp upstream (do not fork both) unless a required low-level capability cannot be reached through its stable interface; if a fork/patch is required, isolate it as a thin engine adapter and keep the patch set minimal/upstreamable. Provide an optional “bundled” distribution (single binary/package with embedded llama.cpp) for battlefield/edge ease without making the runtime architecture engine-specific.
 
+**Package architecture decision:** Quay applies Ports and Adapters (Hexagonal) with a pure `engine/` contract/driven port, `runtime/` core hexagon, `adapters/driving/linkport/` driving binding, `adapters/driven/engine/*` driven adapters, a separate `conformance/` hexagon (`conformance/harnessports/`), test-only `testkit/`, and explicit `composition/`/`cmd/quay/` wiring; see [Ports and Adapters Architecture](../architecture/ports-and-adapters.md) and [ADR-0001](../architecture/decisions/ADR-0001-ports-and-adapters.md).
+
 **Name:** **Quay** (`github.com/LatentLink/quay` repository), because a quay is the local landing/serving point at a port; it is short, distinct from the contract/harness, and keeps Linkport boundary clear. Avoid `linkport-runtime` if that implies the runtime is part of Linkport itself.
 
 ## Related notes
 
+- [Ports and adapters architecture](../architecture/ports-and-adapters.md)
+- [ADR-0001: Ports and Adapters Architecture](../architecture/decisions/ADR-0001-ports-and-adapters.md)
 - [Overview and composition](../architecture/overview.md)
 - [Runtime requirements](../requirements/runtime-requirements.md)
 - [Engine requirements](../requirements/engine-requirements.md)
