@@ -345,12 +345,19 @@ func (s GenerationStats) Validate() error {
 	if err := s.Cache.Validate(); err != nil {
 		return err
 	}
+	if err := s.Applied.Validate(); err != nil {
+		return err
+	}
+	if s.Applied.PromptCacheScope != s.Cache.PromptCacheScope {
+		return invalid("generation_stats.validate", "applied.prompt_cache_scope",
+			fmt.Sprintf("applied cache scope %q does not match cache report scope %q", s.Applied.PromptCacheScope, s.Cache.PromptCacheScope))
+	}
 	for _, record := range s.Degradation {
 		if err := record.Validate(); err != nil {
 			return err
 		}
 	}
-	return s.Applied.Validate()
+	return nil
 }
 
 // GenerateRequest asks an engine adapter to generate output.

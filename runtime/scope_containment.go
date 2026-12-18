@@ -136,20 +136,43 @@ func (h *Host) releaseScope(ctx context.Context, scope, reason string, provenanc
 	for _, session := range sessions {
 		var err error
 		if releaseData {
-			err = session.ReleaseQuarantine(ctx, reason, provenance)
+			err = session.releaseQuarantine(ctx, reason, provenance, true)
 		} else {
-			err = session.Release(ctx, reason, provenance)
+			err = session.release(ctx, reason, provenance, true)
 		}
 		if err != nil {
 			errs = append(errs, err)
 		}
 	}
 	if len(errs) > 0 {
+		h.emit(TelemetryEvent{
+			EventType: "scope_containment_event", Severity: "error", Visibility: TelemetryVisibilityEvaluator,
+			Provenance: provenance,
+			Payload: map[string]any{
+				"action": "release_failed", "scope": scope, "reason": h.redactString(errors.Join(errs...).Error()),
+				"session_count": len(sessions), "data_quarantine_released": releaseData,
+			},
+		})
 		return errors.Join(errs...)
 	}
 	h.sessionsMu.Lock()
 	delete(h.scopeContainment, scope)
 	h.sessionsMu.Unlock()
+	// Release any session that opened under the latch while we were releasing.
+	for _, session := range h.sessionsForScope(scope) {
+		if session.ContainmentState() == ContainmentStateActive && session.EgressAllowed() {
+			continue
+		}
+		var err error
+		if releaseData {
+			err = session.releaseQuarantine(ctx, reason, provenance, true)
+		} else {
+			err = session.release(ctx, reason, provenance, true)
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
 	h.emit(TelemetryEvent{
 		EventType: "scope_containment_event", Severity: "info", Visibility: TelemetryVisibilityEvaluator,
 		Provenance: provenance,
@@ -158,13 +181,13 @@ func (h *Host) releaseScope(ctx context.Context, scope, reason string, provenanc
 			"session_count": len(sessions), "data_quarantine_released": releaseData,
 		},
 	})
-	return nil
+	return errors.Join(errs...)
 }
 
 // WipeScope destructively wipes context/memory/KV state for every session in
 // a scope and clears the scope containment latch. This is the explicit
 // destructive path; ReleaseScope preserves state.
-func (h *Host) WipeScope(ctx context.Context, scope string) error {
+func (h *Host) WipeScope(ctx context.Context, scope, reason string, provenance engine.Provenance) error {
 	if err := engine.ContextError(ctx, "wipe_scope"); err != nil {
 		return err
 	}
@@ -175,6 +198,11 @@ func (h *Host) WipeScope(ctx context.Context, scope string) error {
 	if scope == "" {
 		return invalid("wipe_scope", "scope", "must not be empty")
 	}
+	reason = strings.TrimSpace(h.redactString(reason))
+	if reason == "" {
+		return invalid("wipe_scope", "reason", "must not be empty")
+	}
+	provenance = h.redactProvenance(provenance)
 	sessions := h.sessionsForScope(scope)
 	var errs []error
 	for _, session := range sessions {
@@ -183,6 +211,14 @@ func (h *Host) WipeScope(ctx context.Context, scope string) error {
 		}
 	}
 	if len(errs) > 0 {
+		h.emit(TelemetryEvent{
+			EventType: "scope_containment_event", Severity: "error", Visibility: TelemetryVisibilityEvaluator,
+			Provenance: provenance,
+			Payload: map[string]any{
+				"action": "wipe_failed", "scope": scope, "reason": h.redactString(errors.Join(errs...).Error()),
+				"session_count": len(sessions),
+			},
+		})
 		return errors.Join(errs...)
 	}
 	h.sessionsMu.Lock()
@@ -190,13 +226,15 @@ func (h *Host) WipeScope(ctx context.Context, scope string) error {
 	h.sessionsMu.Unlock()
 	h.emit(TelemetryEvent{
 		EventType: "scope_containment_event", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
-		Payload: map[string]any{"action": "wipe", "scope": scope, "session_count": len(sessions)},
+		Provenance: provenance,
+		Payload:    map[string]any{"action": "wipe", "scope": scope, "reason": reason, "session_count": len(sessions)},
 	})
 	return nil
 }
 
 // ScopeEgressAllowed reports whether outbound egress is allowed for an agent
-// scope. Unknown/empty or contained scopes fail closed.
+// scope. Empty or contained scopes fail closed; unlatched scopes permit egress
+// (the session-level status is checked separately).
 func (h *Host) ScopeEgressAllowed(scope string) bool {
 	if strings.TrimSpace(scope) == "" {
 		return false
@@ -210,11 +248,13 @@ func (h *Host) ScopeEgressAllowed(scope string) bool {
 	return true
 }
 
-func (h *Host) trustReleaseBlocked() error {
-	evidence, _ := h.TrustEvidence()
-	if evidence.Quarantined || evidence.CredentialStatus == "revoked" {
-		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "containment_release",
-			"cannot release containment while external trust evidence is quarantined or revoked")
+func (h *Host) trustReleaseBlocked(op, scope string) error {
+	evidence, applied := h.TrustEvidenceForScope(scope)
+	credentialInvalid := applied && evidence.CredentialStatus != "" && evidence.CredentialStatus != "valid"
+	if evidence.Quarantined || credentialInvalid {
+		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, op,
+			"cannot release/recover while external trust evidence is quarantined or credential status is not valid",
+			engine.WithDetail("credential_status", evidence.CredentialStatus))
 	}
 	return nil
 }

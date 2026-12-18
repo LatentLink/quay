@@ -4,6 +4,7 @@
 package contextstore
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -13,6 +14,9 @@ import (
 
 	"github.com/LatentLink/quay/engine"
 )
+
+// ErrQuota reports appends exceeding the configured context byte cap.
+var ErrQuota = errors.New("context: store quota exceeded")
 
 const (
 	PolicyPrefixKeep    = "prefix_keep"
@@ -35,6 +39,9 @@ type Entry struct {
 	Freshness          time.Duration
 	ExpiresAt          time.Time
 	Tainted            bool
+	QuarantineTainted  bool
+	Conflict           bool
+	Partial            bool
 	Unauthorized       bool
 	SourcePeer         string
 	ProvenanceVerified bool
@@ -250,10 +257,19 @@ type Store struct {
 	mu          sync.Mutex
 	entries     []Entry
 	quarantined bool
+	maxBytes    int
 }
 
 // NewStore constructs an empty context store.
 func NewStore() *Store { return &Store{} }
+
+// SetMaxBytes sets the total text/data byte cap for this context store (zero
+// means no byte cap). It is configurable local policy.
+func (s *Store) SetMaxBytes(maxBytes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxBytes = maxBytes
+}
 
 // Append adds an entry to the context history.
 func (s *Store) Append(entry Entry) error {
@@ -265,8 +281,25 @@ func (s *Store) Append(entry Entry) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.maxBytes > 0 {
+		total := entryBytes(entry)
+		for _, existing := range s.entries {
+			total += entryBytes(existing)
+		}
+		if total > s.maxBytes {
+			return ErrQuota
+		}
+	}
 	s.entries = append(s.entries, cloneEntry(entry))
 	return nil
+}
+
+func entryBytes(entry Entry) int {
+	total := len(entry.Key) + len(entry.Role)
+	for _, part := range entry.Parts {
+		total += len(part.Text) + len(part.Data) + len(part.Name) + len(part.MIMEType)
+	}
+	return total
 }
 
 // Entries returns a copy of all entries in order.
@@ -324,6 +357,47 @@ func (s *Store) Clear() {
 	s.entries = nil
 }
 
+// ClearAgent removes only agent-visible entries, preserving evaluator-only
+// context for audit/evaluation callers.
+func (s *Store) ClearAgent() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := make([]Entry, 0, len(s.entries))
+	for _, entry := range s.entries {
+		if entry.Visibility == "evaluator" {
+			kept = append(kept, cloneEntry(entry))
+		}
+	}
+	s.entries = kept
+}
+
+// CompactAgent compacts only agent-visible entries under budget while
+// preserving evaluator-only entries unchanged.
+func (s *Store) CompactAgent(budget Budget, now time.Time) (Assembly, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	agentEntries := make([]Entry, 0, len(s.entries))
+	evaluatorEntries := make([]Entry, 0)
+	for _, entry := range s.entries {
+		if entry.Visibility == "evaluator" {
+			evaluatorEntries = append(evaluatorEntries, cloneEntry(entry))
+			continue
+		}
+		agentEntries = append(agentEntries, cloneEntry(entry))
+	}
+	assembly, err := Assemble(agentEntries, budget, now)
+	if err != nil {
+		return Assembly{}, err
+	}
+	next := make([]Entry, 0, len(assembly.KeptEntries)+len(evaluatorEntries))
+	for _, entry := range assembly.KeptEntries {
+		next = append(next, cloneEntry(entry))
+	}
+	next = append(next, evaluatorEntries...)
+	s.entries = next
+	return assembly, nil
+}
+
 // Wipe clears all context entries and clears the quarantine flag.
 func (s *Store) Wipe() {
 	s.mu.Lock()
@@ -333,12 +407,19 @@ func (s *Store) Wipe() {
 }
 
 // Quarantine marks all stored entries tainted and records store quarantine.
+// Entries already tainted externally keep that taint distinct from the
+// quarantine-imposed taint so Release cannot launder pre-existing taint.
 func (s *Store) Quarantine() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.quarantined = true
 	for i := range s.entries {
+		if s.entries[i].Tainted {
+			s.entries[i].QuarantineTainted = false
+			continue
+		}
 		s.entries[i].Tainted = true
+		s.entries[i].QuarantineTainted = true
 	}
 }
 
@@ -350,7 +431,10 @@ func (s *Store) Release() {
 	defer s.mu.Unlock()
 	s.quarantined = false
 	for i := range s.entries {
-		s.entries[i].Tainted = false
+		if s.entries[i].QuarantineTainted {
+			s.entries[i].Tainted = false
+			s.entries[i].QuarantineTainted = false
+		}
 	}
 }
 

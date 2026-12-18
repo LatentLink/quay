@@ -25,9 +25,11 @@ type Bundle struct {
 	Manifest           contract.CapabilityManifest
 	ProfileDeclaration contract.ProfileDeclaration
 
-	mu          sync.Mutex
-	closed      bool
-	shutdownErr error
+	mu            sync.Mutex
+	closed        bool
+	shutdownErr   error
+	ownsHost      bool
+	ownsModelLoad bool
 }
 
 // New constructs an embedded Quay runtime host, loads and warms the model,
@@ -46,35 +48,77 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 				descriptor.ID, descriptor.Version, descriptor.Profile, advertised.ID, advertised.Version, advertised.Profile)
 		}
 	}
-	host, err := runtime.NewHost(runtime.WithConfig(config.Runtime))
-	if err != nil {
-		return nil, fmt.Errorf("composition: create runtime host: %w", err)
+	ownsHost := config.Host == nil
+	var host *runtime.Host
+	var err error
+	loadedHere := false
+	var handle engine.ModelHandle
+	if ownsHost {
+		host, err = runtime.NewHost(runtime.WithConfig(config.Runtime))
+		if err != nil {
+			return nil, fmt.Errorf("composition: create runtime host: %w", err)
+		}
+	} else {
+		host = config.Host
 	}
 	cleanup := func(cause error) (*Bundle, error) {
-		if shutdownErr := host.Shutdown(context.WithoutCancel(ctx)); shutdownErr != nil {
-			return nil, errors.Join(cause, fmt.Errorf("composition: cleanup host shutdown: %w", shutdownErr))
+		if loadedHere && !ownsHost && handle != "" {
+			if unloadErr := host.UnloadModel(context.WithoutCancel(ctx), handle); unloadErr != nil && !engine.HasCode(unloadErr, engine.CodeNotFound) {
+				cause = errors.Join(cause, fmt.Errorf("composition: cleanup unload model: %w", unloadErr))
+			}
+		}
+		if ownsHost {
+			if shutdownErr := host.Shutdown(context.WithoutCancel(ctx)); shutdownErr != nil {
+				return nil, errors.Join(cause, fmt.Errorf("composition: cleanup host shutdown: %w", shutdownErr))
+			}
 		}
 		return nil, cause
 	}
-	if err := host.RegisterModel(ctx, config.Model.Adapter, config.Model.Descriptor); err != nil {
-		return cleanup(fmt.Errorf("composition: register model: %w", err))
+	registered := false
+	for _, model := range host.Models() {
+		if model.ID == config.Model.Descriptor.ID {
+			registered = true
+			break
+		}
 	}
-	loaded, err := host.LoadModel(ctx, config.Model.Descriptor.ID)
-	if err != nil {
-		return cleanup(fmt.Errorf("composition: load model: %w", err))
+	if !registered {
+		if err := host.RegisterModel(ctx, config.Model.Adapter, config.Model.Descriptor); err != nil {
+			return cleanup(fmt.Errorf("composition: register model: %w", err))
+		}
 	}
-	if err := host.WarmUpModel(ctx, loaded.Handle); err != nil {
-		return cleanup(fmt.Errorf("composition: warm up model: %w", err))
+	switch {
+	case config.Handle != "":
+		owner, ok := host.ModelIDForHandle(config.Handle)
+		if !ok {
+			return cleanup(fmt.Errorf("composition: supplied handle %q is not loaded", config.Handle))
+		}
+		if owner != config.Model.Descriptor.ID {
+			return cleanup(fmt.Errorf("composition: supplied handle %q belongs to model %q, not %q",
+				config.Handle, owner, config.Model.Descriptor.ID))
+		}
+		handle = config.Handle
+	case func() bool { _, ok := host.LoadedHandle(config.Model.Descriptor.ID); return ok }():
+		handle, _ = host.LoadedHandle(config.Model.Descriptor.ID)
+	default:
+		loaded, loadErr := host.LoadModel(ctx, config.Model.Descriptor.ID)
+		if loadErr != nil {
+			return cleanup(fmt.Errorf("composition: load model: %w", loadErr))
+		}
+		handle = loaded.Handle
+		loadedHere = true
+		if err := host.WarmUpModel(ctx, handle); err != nil {
+			return cleanup(fmt.Errorf("composition: warm up model: %w", err))
+		}
 	}
 
-	manifest, err := buildManifest(ctx, host, loaded.Handle, config.Model.Descriptor, config)
+	manifest, err := buildManifest(ctx, host, handle, config.Model.Descriptor, config)
 	if err != nil {
 		return cleanup(err)
 	}
 	adapter, err := binding.New(binding.Config{
 		Host:            host,
 		Model:           config.Model.Descriptor.ID,
-		Handle:          loaded.Handle,
+		Handle:          handle,
 		Now:             config.Now,
 		Source:          config.Source,
 		Version:         config.Version,
@@ -127,9 +171,11 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 		Endpoint:           ep,
 		Host:               host,
 		Adapter:            adapter,
-		Handle:             loaded.Handle,
+		Handle:             handle,
 		Manifest:           manifest,
 		ProfileDeclaration: declaration,
+		ownsHost:           ownsHost,
+		ownsModelLoad:      loadedHere,
 	}
 	for i, service := range config.Services {
 		if _, err := bundle.RegisterService(ctx, service.Descriptor, service.Provider); err != nil {
@@ -164,6 +210,11 @@ func (b *Bundle) RevalidateProbes(ctx context.Context) error {
 	if closed {
 		return errors.New("composition: bundle is shut down")
 	}
+	handle, err := b.Adapter.RefreshHandle(ctx)
+	if err != nil {
+		return fmt.Errorf("composition: refresh binding handle before probe revalidation: %w", err)
+	}
+	b.Handle = handle
 	return verifyManifestProbes(ctx, b.Adapter, b.Manifest)
 }
 
@@ -196,9 +247,13 @@ func (b *Bundle) Shutdown(ctx context.Context) error {
 	if err := b.Endpoint.Deregister(cleanupCtx); err != nil {
 		errs = append(errs, fmt.Errorf("composition: deregister endpoint: %w", err))
 	}
-	if err := b.Host.Shutdown(cleanupCtx); err != nil {
-		errs = append(errs, fmt.Errorf("composition: shutdown runtime host: %w", err))
+	if b.ownsHost {
+		if err := b.Host.Shutdown(cleanupCtx); err != nil {
+			errs = append(errs, fmt.Errorf("composition: shutdown runtime host: %w", err))
+		}
 	}
+	// For a shared host, the caller owns the host and loaded model lifecycle;
+	// shutting down one bundle must not unload a model other agents may use.
 	b.shutdownErr = errors.Join(errs...)
 	return b.shutdownErr
 }

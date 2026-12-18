@@ -53,7 +53,7 @@ These are the findings where northbound Linkport behavior/contracts create a str
 - Backward compatible: existing subjects without hook keep current behavior; Quay binding implements hook and delegates to new Quay scope containment.
 - Conformance additions: hook invocation/scope/refusal/audit cases + mutant where endpoint latch succeeds but hook was not called.
 
-**H0 decision (ADR-0004 §9):** accepted for H4 (`IF-17`) after a Linkport-repo ADR/requirements update; Quay-local `RT-49` + binding default scope containment closes AUD-L4/E1 without waiting on it.
+**H0 decision (ADR-0004 §9):** accepted for H4 (`IF-17`). Implemented locally in Linkport commit `13ae054` (optional `ports.ContainmentProvider`, `Options.Containment`, `Contain`/`Abort`/`Override` propagation with audit `propagation` field, `Endpoint.Interact` non-effectful by design plus backend propagation, tests/docs; Linkport `task check` passed) and Quay binding `ContainContainment` hook. Quay pin bump/composition `Options.Containment` wiring pending Linkport publication (local-only no-push constraint). Quay-local `RT-49` + binding default scope containment closes AUD-L4/E1 regardless.
 
 **Seamless Quay integration point:** Quay binding already owns `SessionScope` and runtime host; implementing the optional hook at the binding boundary lets endpoint containment atomically target all runtime sessions for that agent. No change to `InteractionRequest` or memory ports required.
 
@@ -74,7 +74,7 @@ These are the findings where northbound Linkport behavior/contracts create a str
   - optionally calls Quay binding release hook (scope-level) to return runtime containment to active without wiping data.
 - Alternative if Linkport keeps deregistration-only recovery: document explicitly that northbound containment release is destructive to service/lease registration, and keep Quay `Session.Recover` separate; but audit L5/E2 remains a UX/Policy-Resistance risk.
 
-**H0 decision (ADR-0004 §9):** accepted for H4 (`IF-18`) after a Linkport-repo ADR/requirements update; Quay-local reversible `RT-54` closes AUD-L5/E2 without waiting on it.
+**H0 decision (ADR-0004 §9):** accepted for H4 (`IF-18`). Implemented locally in Linkport commit `13ae054` (`ports.FailureContainmentReleasePort`, `Endpoint.ReleaseContainment`, southbound release propagation, service/lease preservation, degraded-source preservation, audit/tests/docs) and Quay binding `ReleaseContainment` hook. Quay pin bump/composition wiring pending Linkport publication (local-only no-push constraint). Quay-local reversible `RT-54` closes AUD-L5/E2 regardless.
 
 **Seamless Quay integration point:** `runtime.Host.ReleaseScope`/`ReleaseScopeQuarantine` and reversible data quarantine release; Linkport endpoint release calls binding hook to clear Quay session/scope containment. This is an H4 amendment after Quay-local `RT-54`; H2 does not wait on it.
 

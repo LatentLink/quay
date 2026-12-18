@@ -42,17 +42,30 @@ func (b BlastRadius) Valid() bool {
 type Policy struct {
 	BlastRadius          BlastRadius
 	AutoRecoverOnFailure bool
+	// AutoRecoverCooldown bounds repeated automatic restart attempts per model
+	// (zero uses the runtime default).
+	AutoRecoverCooldown time.Duration
+	// RecentWindow bounds which bound-session activity counts toward recovery
+	// blast-radius accounting; zero uses the runtime default, negative values
+	// are invalid. It is configurable local policy, not a DICE threshold.
+	RecentWindow time.Duration
 }
 
 // DefaultPolicy returns the safe fail-closed session-scoped policy.
 func DefaultPolicy() Policy {
-	return Policy{BlastRadius: BlastRadiusSession}
+	return Policy{BlastRadius: BlastRadiusSession, RecentWindow: 5 * time.Minute, AutoRecoverCooldown: 30 * time.Second}
 }
 
 // Validate checks policy invariants.
 func (p Policy) Validate() error {
 	if !p.BlastRadius.Valid() {
 		return fmt.Errorf("recovery: unknown blast radius %q", p.BlastRadius)
+	}
+	if p.RecentWindow < 0 {
+		return fmt.Errorf("recovery: recent window must be non-negative")
+	}
+	if p.AutoRecoverCooldown < 0 {
+		return fmt.Errorf("recovery: auto recover cooldown must be non-negative")
 	}
 	return nil
 }
@@ -100,6 +113,7 @@ type Report struct {
 	Completed           bool
 	Reason              string
 	Affected            []AffectedSession
+	Drained             []AffectedSession
 }
 
 // Validate checks report invariants.

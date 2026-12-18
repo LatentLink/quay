@@ -44,7 +44,7 @@ func (a *Adapter) buildTrustEvidence() (contract.TrustEvidence, error) {
 	quarantined := a.trust.Quarantined
 	attestationRef := cloneString(a.trust.AttestationRef)
 	revocationRef := cloneString(a.trust.RevocationRef)
-	if runtimeEvidence, applied := a.host.TrustEvidence(); applied {
+	if runtimeEvidence, applied := a.host.TrustEvidenceForScope(a.sessionScope); applied {
 		if runtimeEvidence.EvidenceID != "" {
 			evidenceID = runtimeEvidence.EvidenceID
 		}

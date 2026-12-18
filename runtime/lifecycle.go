@@ -228,9 +228,11 @@ func (h *Host) Health(ctx context.Context, handle engine.ModelHandle) (engine.He
 	return report, nil
 }
 
-// Resources returns current engine resource usage.
+// Resources returns current engine resource usage. Routine resource queries do
+// not emit telemetry churn; degraded/availability transitions are emitted by
+// lifecycle paths instead.
 func (h *Host) Resources(ctx context.Context, handle engine.ModelHandle) (engine.ResourceReport, error) {
-	return h.resourcesReport(ctx, handle, true)
+	return h.resourcesReport(ctx, handle, false)
 }
 
 func (h *Host) resourcesReport(ctx context.Context, handle engine.ModelHandle, emit bool) (engine.ResourceReport, error) {

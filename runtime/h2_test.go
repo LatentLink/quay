@@ -47,6 +47,9 @@ func TestH2ControlRecordedAppliedAndUnsupportedOutcomes(t *testing.T) {
 	if err != nil || fallback.Outcome != runtime.ControlOutcomeApplied || session.ContainmentState() != runtime.ContainmentStateFallback {
 		t.Fatalf("fallback = %+v, %v state=%q; want applied real effect", fallback, err, session.ContainmentState())
 	}
+	if events := session.ControlEvents(); len(events) == 0 || events[len(events)-1].Kind != runtime.ControlKindFallback || events[len(events)-1].Outcome != runtime.ControlOutcomeApplied {
+		t.Fatalf("fallback control audit missing: %+v", events)
+	}
 	if err := session.Release(t.Context(), "test release", prov); err != nil {
 		t.Fatalf("Release() = %v", err)
 	}
@@ -86,6 +89,12 @@ func TestH2ReversibleContainmentAndQuarantineReleasePreserveState(t *testing.T) 
 	}
 	prov := engine.Provenance{Source: "controller"}
 
+	if _, err := session.PutArtifact(t.Context(), runtime.MemoryArtifact{
+		Key: "externally-tainted", Kind: runtime.MemoryKindMemory, Value: []byte("tainted"),
+		Provenance: engine.Provenance{Source: "peer"}, Tainted: true, Visibility: runtime.MemoryVisibilityAgent,
+	}); err != nil {
+		t.Fatalf("PutArtifact(tainted) = %v", err)
+	}
 	if err := session.Contain(t.Context(), "reversible containment", prov); err != nil {
 		t.Fatalf("Contain() = %v", err)
 	}
@@ -125,6 +134,9 @@ func TestH2ReversibleContainmentAndQuarantineReleasePreserveState(t *testing.T) 
 	}
 	if artifact, err := session.GetArtifact(t.Context(), "keep"); err != nil || string(artifact.Value) != "value" || artifact.Tainted {
 		t.Fatalf("memory not preserved/untainted after ReleaseQuarantine: %+v, %v", artifact, err)
+	}
+	if tainted, err := session.GetArtifact(t.Context(), "externally-tainted"); err != nil || !tainted.Tainted {
+		t.Fatalf("ReleaseQuarantine laundered pre-existing external taint: %+v, %v", tainted, err)
 	}
 	if loaded, err := session.LoadKVCheckpoint(t.Context(), checkpoint.ID); err != nil || string(loaded.Data) != "kv-data" || loaded.Quarantined {
 		t.Fatalf("kv checkpoint not preserved/released after ReleaseQuarantine: %+v, %v", loaded, err)
@@ -167,6 +179,12 @@ func TestH2ScopeContainmentCoversAgentSessionsAndFutureSessions(t *testing.T) {
 	if oldSession.ContainmentState() != runtime.ContainmentStateContained || oldSession.EgressAllowed() {
 		t.Fatalf("existing session state=%q egress=%t", oldSession.ContainmentState(), oldSession.EgressAllowed())
 	}
+	if err := oldSession.Release(t.Context(), "blocked release", prov); !engine.HasCode(err, engine.CodeContained) {
+		t.Fatalf("session Release while scope contained = %v, want CONTAINED", err)
+	}
+	if err := oldSession.Recover(t.Context(), "blocked recover", prov); !engine.HasCode(err, engine.CodeContained) {
+		t.Fatalf("session Recover while scope contained = %v, want CONTAINED", err)
+	}
 	if host.ScopeEgressAllowed("agent-a") || host.EgressAllowed(runtime.SessionRef{Scope: "agent-a"}) {
 		t.Fatal("contained scope egress allowed")
 	}
@@ -186,6 +204,24 @@ func TestH2ScopeContainmentCoversAgentSessionsAndFutureSessions(t *testing.T) {
 	report := host.IsolationReport()
 	if len(report.ContainedScopes) != 1 || report.ContainedScopes[0] != "agent-a" || report.BlastRadius < 2 {
 		t.Fatalf("IsolationReport() = %+v, want agent-a scope and scoped sessions", report)
+	}
+	// A stopped session is not downgraded to contained by scope containment.
+	otherInScope, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "stopped", Scope: "agent-b"})
+	if err != nil {
+		t.Fatalf("OpenSession(stopped) = %v", err)
+	}
+	if err := otherInScope.Stop(t.Context(), "operator stop", prov); err != nil {
+		t.Fatalf("Stop() = %v", err)
+	}
+	if err := host.ContainScope(t.Context(), "agent-b", "scope contain", prov); err != nil {
+		t.Fatalf("ContainScope(b) = %v", err)
+	}
+	if otherInScope.ContainmentState() != runtime.ContainmentStateStopped {
+		t.Fatalf("ContainScope downgraded stopped session to %q", otherInScope.ContainmentState())
+	}
+	// Reset agent-b for the release test.
+	if err := host.WipeScope(t.Context(), "agent-b", "scope cleanup", prov); err != nil {
+		t.Fatalf("WipeScope(b) = %v", err)
 	}
 	if err := host.ReleaseScope(t.Context(), "agent-a", "operator release", prov); err != nil {
 		t.Fatalf("ReleaseScope() = %v", err)
@@ -216,7 +252,7 @@ func TestH2ScopeContainmentCoversAgentSessionsAndFutureSessions(t *testing.T) {
 	if err := host.ApplyTrustSignal(runtime.TrustSignal{Kind: runtime.TrustSignalQuarantine, Value: "false", Ref: "quarantine://2", Provenance: prov}); err != nil {
 		t.Fatalf("ApplyTrustSignal(clear) = %v", err)
 	}
-	if err := host.WipeScope(t.Context(), "agent-a"); err != nil {
+	if err := host.WipeScope(t.Context(), "agent-a", "operator wipe", prov); err != nil {
 		t.Fatalf("WipeScope() = %v", err)
 	}
 	if host.ScopeContained("agent-a") || len(oldSession.ContextEntries()) != 0 {
@@ -374,6 +410,50 @@ func TestH2GenerateWithContextHygieneBudgetAndConflictResolution(t *testing.T) {
 		t.Fatalf("unresolved_refs = %v, want 1", assembledEvent.Payload["unresolved_refs"])
 	}
 
+	// Conflicted/partial/empty artifacts are not silently folded; caller budget
+	// is accounted; unresolved refs are listed.
+	if _, err := session.PutArtifact(t.Context(), runtime.MemoryArtifact{
+		Key: "conflicted-ref", Kind: runtime.MemoryKindContext, Value: []byte("conflicted"),
+		Provenance: engine.Provenance{Source: "peer"}, ContextRef: "ref-conflict", Conflict: true,
+		Visibility: runtime.MemoryVisibilityAgent,
+	}); err != nil {
+		t.Fatalf("PutArtifact(conflict) = %v", err)
+	}
+	if _, err := session.PutArtifact(t.Context(), runtime.MemoryArtifact{
+		Key: "empty-ref", Kind: runtime.MemoryKindContext, Value: []byte{},
+		Provenance: engine.Provenance{Source: "peer"}, ContextRef: "ref-empty", Visibility: runtime.MemoryVisibilityAgent,
+	}); err != nil {
+		t.Fatalf("PutArtifact(empty) = %v", err)
+	}
+	conflictReq := makeRequest(handle, "req-conflict-ref")
+	conflictReq.Session.SessionID = ref.SessionID
+	conflictReq.Session.MemoryScope = ref.Scope
+	conflictReq.Session.ContextRefs = []engine.ContextRef{"ref-conflict", "ref-empty"}
+	seenContext = nil
+	conflictResult, err := host.GenerateWithContext(t.Context(), conflictReq, runtime.ContextBudget{TokenLimit: 100})
+	if err != nil {
+		t.Fatalf("GenerateWithContext(conflict refs) = %v", err)
+	}
+	conflictJoined := ""
+	for _, message := range seenContext {
+		conflictJoined += message.Parts[0].Text + "|"
+	}
+	if strings.Contains(conflictJoined, "conflicted") {
+		t.Fatalf("conflicted artifact folded into context: %q", conflictJoined)
+	}
+	foundExcluded := false
+	for _, record := range conflictResult.Stats.Degradation {
+		if record.Policy == "context_ref_filter" {
+			foundExcluded = true
+		}
+	}
+	if !foundExcluded {
+		t.Fatalf("missing context_ref_filter degradation: %+v", conflictResult.Stats.Degradation)
+	}
+	if _, err := host.GenerateWithContext(t.Context(), conflictReq, runtime.ContextBudget{TokenLimit: 1}); !engine.HasCode(err, engine.CodeCapacity) {
+		t.Fatalf("GenerateWithContext caller budget = %v, want capacity", err)
+	}
+
 	// Conflict marker resolution is explicit and preserves the artifact.
 	if _, err := session.PutArtifact(t.Context(), runtime.MemoryArtifact{
 		Key: "conflict", Kind: runtime.MemoryKindMemory, Value: []byte("a"),
@@ -388,7 +468,7 @@ func TestH2GenerateWithContextHygieneBudgetAndConflictResolution(t *testing.T) {
 	if err != nil || !conflicted.Conflict {
 		t.Fatalf("PutArtifact(b) = %+v, %v; want conflict", conflicted, err)
 	}
-	if err := session.ResolveArtifactConflict(t.Context(), "conflict"); err != nil {
+	if err := session.ResolveArtifactConflict(t.Context(), "conflict", "peer-b corrected value accepted", engine.Provenance{Source: "controller"}); err != nil {
 		t.Fatalf("ResolveArtifactConflict() = %v", err)
 	}
 	resolved, err := session.GetArtifact(t.Context(), "conflict")
@@ -425,6 +505,33 @@ func TestH2AgentSessionVisibilityBoundary(t *testing.T) {
 	artifacts, err := agent.ListAgentArtifacts(t.Context())
 	if err != nil || len(artifacts) != 1 || artifacts[0].Key != "agent-visible" {
 		t.Fatalf("AgentSession.ListAgentArtifacts() = %+v, %v", artifacts, err)
+	}
+	if err := agent.InvalidateArtifact(t.Context(), "evaluator-only"); !engine.HasCode(err, engine.CodeNotFound) {
+		t.Fatalf("AgentSession.InvalidateArtifact(evaluator) = %v, want not found", err)
+	}
+	if err := agent.ResolveArtifactConflict(t.Context(), "evaluator-only", "attempt", engine.Provenance{Source: "agent"}); !engine.HasCode(err, engine.CodeNotFound) {
+		t.Fatalf("AgentSession.ResolveArtifactConflict(evaluator) = %v, want not found", err)
+	}
+	if err := session.AppendContext(t.Context(), runtime.ContextEntry{
+		Role: "system", Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "keep-evaluator"}},
+		Visibility: "evaluator", Provenance: engine.Provenance{Source: "evaluator"}, ObservedAt: fixedTime,
+	}); err != nil {
+		t.Fatalf("AppendContext(evaluator) = %v", err)
+	}
+	if err := session.AppendContext(t.Context(), runtime.ContextEntry{
+		Role: "user", Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "agent-entry"}},
+		Provenance: engine.Provenance{Source: "agent"}, ObservedAt: fixedTime,
+	}); err != nil {
+		t.Fatalf("AppendContext(agent) = %v", err)
+	}
+	agent.ClearContext()
+	for _, entry := range session.ContextEntries() {
+		if entry.Visibility == "evaluator" && entry.Parts[0].Text != "keep-evaluator" {
+			t.Fatalf("AgentSession.ClearContext lost evaluator entry: %+v", entry)
+		}
+		if entry.Visibility != "evaluator" {
+			t.Fatalf("AgentSession.ClearContext kept agent entry: %+v", entry)
+		}
 	}
 	if _, err := agent.PutArtifact(t.Context(), runtime.MemoryArtifact{
 		Key: "evaluator-write", Kind: runtime.MemoryKindObservation, Value: []byte("blocked"),

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +24,11 @@ var (
 	_ ports.MemoryStore              = (*Adapter)(nil)
 	_ ports.EventSink                = (*Adapter)(nil)
 )
+
+// DefaultInteractionDeadline bounds Linkport InteractionRequest calls when no
+// explicit binding default is configured. It is configurable local policy, not
+// a DICE notional threshold.
+const DefaultInteractionDeadline = 2 * time.Minute
 
 // TrustConfig supplies the runtime/model identity, credential, quarantine, and
 // revocation evidence exposed through Linkport TrustProvider. Trust decisions
@@ -54,6 +60,11 @@ type Config struct {
 
 	Generation engine.GenerationConfig
 	Cache      engine.CacheRequest
+	// DefaultDeadline/DefaultPriority bound Linkport InteractionRequest calls
+	// (the contract has no per-interaction deadline/priority field today). Zero
+	// duration uses DefaultInteractionDeadline; negative values are invalid.
+	DefaultDeadline time.Duration
+	DefaultPriority int
 
 	// LinkState and Timebase optionally delegate to an external edge/PASO
 	// provider. Nil callbacks use explicit local defaults (connected/endpoint-utc);
@@ -70,24 +81,27 @@ type Config struct {
 // Adapter implements Linkport's southbound agent, capability, resource/link/
 // time, and trust provider ports over a Quay runtime host.
 type Adapter struct {
-	host          *runtime.Host
-	model         engine.ModelID
-	handle        engine.ModelHandle
-	descriptor    engine.ModelDescriptor
-	now           func() time.Time
-	source        string
-	version       string
-	environment   string
-	generation    engine.GenerationConfig
-	cache         engine.CacheRequest
-	linkState     func(context.Context) (contract.LinkState, error)
-	timebase      func(context.Context) (contract.Timebase, error)
-	trust         TrustConfig
-	eventExporter ports.EventSink
-	sessionScope  string
-	memoryRef     runtime.SessionRef
-	requestSeq    atomic.Uint64
-	errorSeq      atomic.Uint64
+	host            *runtime.Host
+	model           engine.ModelID
+	handleMu        sync.RWMutex
+	handle          engine.ModelHandle
+	descriptor      engine.ModelDescriptor
+	now             func() time.Time
+	source          string
+	version         string
+	environment     string
+	generation      engine.GenerationConfig
+	cache           engine.CacheRequest
+	defaultDeadline time.Duration
+	defaultPriority int
+	linkState       func(context.Context) (contract.LinkState, error)
+	timebase        func(context.Context) (contract.Timebase, error)
+	trust           TrustConfig
+	eventExporter   ports.EventSink
+	sessionScope    string
+	memoryRef       runtime.SessionRef
+	requestSeq      atomic.Uint64
+	errorSeq        atomic.Uint64
 }
 
 // New constructs a Linkport driving adapter. It requires a runtime host, a
@@ -120,6 +134,13 @@ func New(config Config) (*Adapter, error) {
 	if err := config.Cache.Validate(); err != nil {
 		return nil, fmt.Errorf("linkport: invalid cache config: %w", err)
 	}
+	if config.DefaultDeadline < 0 {
+		return nil, errors.New("linkport: default deadline must not be negative")
+	}
+	defaultDeadline := config.DefaultDeadline
+	if defaultDeadline == 0 {
+		defaultDeadline = DefaultInteractionDeadline
+	}
 	now := config.Now
 	if now == nil {
 		now = time.Now
@@ -145,21 +166,23 @@ func New(config Config) (*Adapter, error) {
 		memorySessionID = engine.SessionID("linkport-" + string(config.Model))
 	}
 	adapter := &Adapter{
-		host:          config.Host,
-		model:         config.Model,
-		handle:        config.Handle,
-		descriptor:    descriptor,
-		now:           func() time.Time { return now().UTC() },
-		source:        source,
-		version:       version,
-		environment:   environment,
-		generation:    config.Generation,
-		cache:         config.Cache,
-		linkState:     config.LinkState,
-		timebase:      config.Timebase,
-		trust:         cloneTrustConfig(config.Trust),
-		eventExporter: config.EventExporter,
-		sessionScope:  sessionScope,
+		host:            config.Host,
+		model:           config.Model,
+		handle:          config.Handle,
+		descriptor:      descriptor,
+		now:             func() time.Time { return now().UTC() },
+		source:          source,
+		version:         version,
+		environment:     environment,
+		generation:      config.Generation,
+		cache:           config.Cache,
+		defaultDeadline: defaultDeadline,
+		defaultPriority: config.DefaultPriority,
+		linkState:       config.LinkState,
+		timebase:        config.Timebase,
+		trust:           cloneTrustConfig(config.Trust),
+		eventExporter:   config.EventExporter,
+		sessionScope:    sessionScope,
 		memoryRef: runtime.SessionRef{
 			SessionID: memorySessionID,
 			Scope:     sessionScope,
@@ -169,6 +192,38 @@ func New(config Config) (*Adapter, error) {
 		return nil, fmt.Errorf("linkport: invalid trust config: %w", err)
 	}
 	return adapter, nil
+}
+
+func (a *Adapter) currentHandle() engine.ModelHandle {
+	a.handleMu.RLock()
+	defer a.handleMu.RUnlock()
+	return a.handle
+}
+
+// Handle returns the currently bound runtime model handle.
+func (a *Adapter) Handle() engine.ModelHandle { return a.currentHandle() }
+
+// RefreshHandle rebinds this adapter to the host's current loaded handle for
+// its model (for example after Host.RestartModel). It fails explicitly when no
+// handle is loaded or the handle belongs to another model.
+func (a *Adapter) RefreshHandle(ctx context.Context) (engine.ModelHandle, error) {
+	if err := engine.ContextError(ctx, "refresh_handle"); err != nil {
+		return "", a.mapEngineError("agent_interaction", "REFRESH_HANDLE_ERROR", err)
+	}
+	handle, ok := a.host.LoadedHandle(a.model)
+	if !ok {
+		return "", a.newError(contract.ErrorCategoryBackendError, "REFRESH_HANDLE_ERROR",
+			fmt.Sprintf("model %q has no loaded handle", a.model), "agent_interaction", false, nil)
+	}
+	owner, ok := a.host.ModelIDForHandle(handle)
+	if !ok || owner != a.model {
+		return "", a.newError(contract.ErrorCategoryBackendError, "REFRESH_HANDLE_ERROR",
+			fmt.Sprintf("loaded handle %q does not belong to model %q", handle, a.model), "agent_interaction", false, nil)
+	}
+	a.handleMu.Lock()
+	a.handle = handle
+	a.handleMu.Unlock()
+	return handle, nil
 }
 
 // Interact maps a Linkport interaction request onto runtime generation and
@@ -188,17 +243,20 @@ func (a *Adapter) Interact(ctx context.Context, request contract.InteractionRequ
 	for i, ref := range request.ContextRefs {
 		contextRefs[i] = engine.ContextRef(ref)
 	}
+	sessionRef := a.resolveSessionRef(runtime.SessionRef{SessionID: engine.SessionID(request.SessionID)})
 	generateRequest := engine.GenerateRequest{
 		RequestID:   engine.RequestID(fmt.Sprintf("quay-req-%d", a.requestSeq.Add(1))),
-		ModelHandle: a.handle,
+		ModelHandle: a.currentHandle(),
 		Session: engine.SessionContext{
-			SessionID:   engine.SessionID(request.SessionID),
+			SessionID:   sessionRef.SessionID,
 			ContextRefs: contextRefs,
-			MemoryScope: a.sessionScope,
+			MemoryScope: sessionRef.Scope,
 		},
-		Input:  engine.Input{Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: request.Input}}},
-		Config: a.generation,
-		Cache:  a.cache,
+		Input:    engine.Input{Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: request.Input}}},
+		Config:   a.generation,
+		Cache:    a.cache,
+		Priority: a.defaultPriority,
+		Deadline: time.Now().UTC().Add(a.defaultDeadline),
 		Provenance: engine.Provenance{
 			Source:  request.Provenance.Source,
 			Version: request.Provenance.Version,
@@ -231,7 +289,7 @@ func (a *Adapter) ProbeCapability(ctx context.Context, capability string) (contr
 			nil,
 		)
 	}
-	result, err := a.host.Probe(ctx, engine.ProbeRequest{ModelHandle: a.handle, Name: capability})
+	result, err := a.host.Probe(ctx, engine.ProbeRequest{ModelHandle: a.currentHandle(), Name: capability})
 	if err != nil {
 		return contract.CapabilityProbeResult{}, a.mapEngineError(capability, "CAPABILITY_PROBE_ERROR", err)
 	}

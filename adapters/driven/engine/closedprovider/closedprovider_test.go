@@ -274,6 +274,14 @@ func TestClosedProviderHonestyLifecycleGenerateAndErrors(t *testing.T) {
 	if _, err := closedprovider.New(closedprovider.Config{ModelID: "m", Version: "1", Hash: "h"}); err == nil {
 		t.Fatal("nil client accepted")
 	}
+	// Client without ResourceReporter returns an empty-valid baseline report
+	// (usage unknown, not a fabricated zero).
+	baselineAdapter := newAdapter(t, generateOnly{}, false)
+	baselineHandle := loadWarm(t, baselineAdapter)
+	baselineReport, err := baselineAdapter.Resources(t.Context(), baselineHandle)
+	if err != nil || len(baselineReport.Usage) != 0 || len(baselineReport.Devices) != 0 {
+		t.Fatalf("Resources(no reporter) = %+v, %v", baselineReport, err)
+	}
 	// Health failure and invalid resource usage map explicitly.
 	client.health = engine.HealthDegraded
 	client.healthErr = errors.New("provider unavailable")
@@ -346,4 +354,51 @@ func TestClosedProviderTwoHandleUnloadNonTextAndPlainErrorSanitization(t *testin
 	}); err == nil || strings.Contains(err.Error(), "provider secret") {
 		t.Fatalf("Generate(plain error) leaked provider text: %v", err)
 	}
+}
+
+func TestClosedProviderErrorMappingCategoriesAndSanitization(t *testing.T) {
+	client := &fakeClient{
+		response: closedprovider.Response{
+			Output: "answer", FinishReason: engine.FinishReasonStop,
+			Usage: engine.Usage{InputTokens: 1, OutputTokens: 1, TotalTokens: 2}, ModelVersion: "2026-01",
+		},
+		health: engine.HealthReady,
+	}
+	adapter := newAdapter(t, client, false)
+	handle := loadWarm(t, adapter)
+	request := engine.GenerateRequest{
+		RequestID: "req-errors", ModelHandle: handle,
+		Session: engine.SessionContext{SessionID: "s", TurnID: "t", MemoryScope: "scope"},
+		Input:   engine.Input{Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "x"}}},
+	}
+	cases := []struct {
+		name      string
+		err       error
+		kind      engine.ErrorKind
+		retryable bool
+	}{
+		{"rate-limited", closedprovider.ErrRateLimited, engine.ErrCapacity, true},
+		{"capacity", closedprovider.ErrCapacity, engine.ErrCapacity, true},
+		{"timeout", closedprovider.ErrTimeout, engine.ErrTimeout, true},
+		{"auth", closedprovider.ErrAuth, engine.ErrUnavailable, false},
+		{"unknown-secret", errors.New("provider raw SECRET text"), engine.ErrInternal, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client.err = tc.err
+			_, err := adapter.Generate(t.Context(), request)
+			structured, ok := engine.AsError(err)
+			if !ok {
+				t.Fatalf("Generate() = %v, want structured error", err)
+			}
+			if structured.Kind != tc.kind || structured.Retryable != tc.retryable {
+				t.Fatalf("error kind/retryable = %q/%t, want %q/%t", structured.Kind, structured.Retryable, tc.kind, tc.retryable)
+			}
+			if strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "raw provider") ||
+				strings.Contains(err.Error(), "provider raw") {
+				t.Fatalf("error leaked raw provider text: %q", err.Error())
+			}
+		})
+	}
+	client.err = nil
 }

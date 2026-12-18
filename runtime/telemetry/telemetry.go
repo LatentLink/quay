@@ -80,6 +80,7 @@ type Hub struct {
 	events    []Event
 	sequence  uint64
 	corrSeq   uint64
+	evicted   uint64
 }
 
 // NewHub constructs a telemetry hub with an explicit clock/retention/redactor.
@@ -165,8 +166,16 @@ func (h *Hub) Record(event Event) (Event, error) {
 	event.Provenance.Digest = h.redactString(event.Provenance.Digest)
 	event.Provenance.Notes = h.redactString(event.Provenance.Notes)
 	h.events = append(h.events, cloneEvent(event))
-	if len(h.events) > h.retention {
-		h.events = slices.Clone(h.events[len(h.events)-h.retention:])
+	for len(h.events) > h.retention {
+		index := 0
+		for i, existing := range h.events {
+			if !protectedEvent(existing.EventType) {
+				index = i
+				break
+			}
+		}
+		h.events = slices.Delete(h.events, index, index+1)
+		h.evicted++
 	}
 	return cloneEvent(event), nil
 }
@@ -195,6 +204,30 @@ func (h *Hub) Events(filter Filter) []Event {
 		result = result[len(result)-filter.Limit:]
 	}
 	return result
+}
+
+// protectedEvent reports event classes that retain reserved capacity against
+// chatty operational events (for example scheduler admission/probe/resource
+// churn) so containment/trust/recovery/diagnostic evidence is not silently
+// evicted first.
+func protectedEvent(eventType string) bool {
+	switch eventType {
+	case "containment_event", "scope_containment_event", "failure_signal",
+		"trust_signal", "trust_signal_refused", "trust_signal_reanchored",
+		"recovery_event", "context_diagnostics", "redaction_degradation",
+		"session_closed", "session_evicted":
+		return true
+	default:
+		return false
+	}
+}
+
+// Evicted reports total events evicted due to bounded retention (separate from
+// validation drops).
+func (h *Hub) Evicted() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.evicted
 }
 
 // Len reports retained event count.

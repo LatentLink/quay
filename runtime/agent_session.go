@@ -58,11 +58,11 @@ func (a *AgentSession) AssembleContext(ctx context.Context, budget ContextBudget
 }
 
 func (a *AgentSession) CompactContext(ctx context.Context, budget ContextBudget) (ContextAssembly, error) {
-	return a.session.CompactContext(ctx, budget)
+	return a.session.CompactAgentContext(ctx, budget)
 }
 
 func (a *AgentSession) ClearContext() {
-	a.session.ClearContext()
+	a.session.ClearAgentContext()
 }
 
 func (a *AgentSession) PutArtifact(ctx context.Context, artifact MemoryArtifact) (MemoryArtifact, error) {
@@ -85,11 +85,11 @@ func (a *AgentSession) ListAgentArtifacts(ctx context.Context) ([]MemoryArtifact
 }
 
 func (a *AgentSession) InvalidateArtifact(ctx context.Context, key string) error {
-	return a.session.InvalidateArtifact(ctx, key)
+	return a.session.InvalidateAgentArtifact(ctx, key)
 }
 
-func (a *AgentSession) ResolveArtifactConflict(ctx context.Context, key string) error {
-	return a.session.ResolveArtifactConflict(ctx, key)
+func (a *AgentSession) ResolveArtifactConflict(ctx context.Context, key, reason string, provenance engine.Provenance) error {
+	return a.session.ResolveAgentArtifactConflict(ctx, key, reason, provenance)
 }
 
 func (a *AgentSession) Metrics(ctx context.Context) (MeasurementReport, error) {
@@ -97,13 +97,32 @@ func (a *AgentSession) Metrics(ctx context.Context) (MeasurementReport, error) {
 }
 
 func (a *AgentSession) ContainmentState() ContainmentState {
+	if a == nil || a.session == nil {
+		return ContainmentStateContained
+	}
 	return a.session.ContainmentState()
 }
 
 func (a *AgentSession) EgressAllowed() bool {
+	if a == nil || a.session == nil {
+		return false
+	}
 	return a.session.EgressAllowed()
 }
 
 func (a *AgentSession) GenerateWithContext(ctx context.Context, request engine.GenerateRequest, budget ContextBudget) (engine.GenerationResult, error) {
+	if a == nil || a.session == nil {
+		return engine.GenerationResult{}, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "generate_with_context", "nil agent session view")
+	}
+	if request.Session.SessionID == "" {
+		request.Session.SessionID = a.session.ref.SessionID
+	}
+	if request.Session.MemoryScope == "" {
+		request.Session.MemoryScope = a.session.ref.Scope
+	}
+	if request.Session.SessionID != a.session.ref.SessionID || request.Session.MemoryScope != a.session.ref.Scope {
+		return engine.GenerationResult{}, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "generate_with_context",
+			"agent session view cannot generate against a different session/scope")
+	}
 	return a.session.host.GenerateWithContext(ctx, request, budget)
 }

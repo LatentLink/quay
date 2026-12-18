@@ -879,7 +879,7 @@ func (a *Adapter) buildResult(request engine.GenerateRequest, descriptor engine.
 		finish = engine.FinishReasonStop
 	}
 	usage := normalizeUsage(response.Usage)
-	cacheReport, err := cacheReportForRequest(response.Cache, bridgeReq)
+	cacheReport, err := cacheReportForRequest(response.Cache, bridgeReq, a.cfg.SessionScopedPromptCache, request.Cache.PromptCache.Normalized() == engine.PromptCacheDisabled)
 	if err != nil {
 		return engine.GenerationResult{}, err
 	}
@@ -909,19 +909,24 @@ func (a *Adapter) buildResult(request engine.GenerateRequest, descriptor engine.
 	return result, nil
 }
 
-func cacheReportForRequest(report engine.CacheReport, bridgeReq CompletionRequest) (engine.CacheReport, error) {
+func cacheReportForRequest(report engine.CacheReport, bridgeReq CompletionRequest, cacheConfigured, disabledByRequest bool) (engine.CacheReport, error) {
 	if bridgeReq.CacheEnabled {
 		if report.PromptCacheScope == "" || !report.PromptCacheEnforced ||
-			report.PromptCacheScope != bridgeReq.CacheScope || report.PromptCachePartition == "" {
+			report.PromptCacheScope != bridgeReq.CacheScope || report.PromptCachePartition == "" ||
+			report.PromptCachePartition != bridgeReq.CacheKey {
 			return engine.CacheReport{}, engine.NewError(engine.ErrMalformedOutput, engine.CodeMalformedOutput, "generate",
 				"llama.cpp protocol omitted or failed to prove the requested cache partition receipt")
 		}
 		return report, nil
 	}
 	if report.PromptCacheScope == "" {
+		reason := "prompt cache disabled by adapter configuration"
+		if cacheConfigured && disabledByRequest {
+			reason = "prompt cache disabled by request"
+		}
 		return engine.CacheReport{
 			PromptCacheScope:  engine.CacheScopeDisabled,
-			PromptCacheReason: "prompt cache disabled by request",
+			PromptCacheReason: reason,
 		}, nil
 	}
 	if report.PromptCacheScope != engine.CacheScopeDisabled || report.PromptCacheEnforced {
@@ -1063,7 +1068,7 @@ func (s *bridgeStream) terminalFrame(chunk CompletionChunk) (engine.StreamFrame,
 		finish = engine.FinishReasonStop
 	}
 	usage := normalizeUsage(chunk.Usage)
-	cacheReport, err := cacheReportForRequest(chunk.Cache, s.bridgeReq)
+	cacheReport, err := cacheReportForRequest(chunk.Cache, s.bridgeReq, s.adapter.cfg.SessionScopedPromptCache, s.request.Cache.PromptCache.Normalized() == engine.PromptCacheDisabled)
 	if err != nil {
 		s.adapter.finishActive(s.request.RequestID, s.call)
 		return engine.StreamFrame{}, err

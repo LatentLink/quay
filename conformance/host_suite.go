@@ -234,6 +234,35 @@ func checkHostPromptCacheIsolation(ctx context.Context, host harnessports.Host, 
 	if declared == engine.CacheScopeSession && (resultB.Stats.Cache.PromptCacheHit || resultB.Stats.Cache.PromptCacheReusedTokens != 0) {
 		return fmt.Errorf("host prompt cache bleed across session/scope boundary: %+v", resultB.Stats.Cache)
 	}
+	if declared == engine.CacheScopeSession {
+		cases := []struct {
+			name    string
+			session string
+			scope   string
+			request string
+		}{
+			{"same-scope-different-session", "conformance-cache-other-session", "scope-a", "conformance-host-cache-same-scope"},
+			{"same-session-different-scope", "conformance-cache-a", "scope-b", "conformance-host-cache-same-session"},
+		}
+		for _, tc := range cases {
+			result, err := host.Generate(ctx, conformanceCacheRequest(handle, tc.request, tc.session, tc.scope, engine.PromptCacheSession))
+			if err != nil {
+				return err
+			}
+			if err := result.Validate(); err != nil {
+				return err
+			}
+			if err := checkCacheReceipt("host "+tc.name, declared, result.Stats.Cache); err != nil {
+				return err
+			}
+			if result.Stats.Cache.PromptCachePartition == resultA.Stats.Cache.PromptCachePartition {
+				return fmt.Errorf("host %s prompt cache partition receipt collided with baseline: %q", tc.name, result.Stats.Cache.PromptCachePartition)
+			}
+			if result.Stats.Cache.PromptCacheHit || result.Stats.Cache.PromptCacheReusedTokens != 0 {
+				return fmt.Errorf("host %s prompt cache bleed: %+v", tc.name, result.Stats.Cache)
+			}
+		}
+	}
 	disabled, err := host.Generate(ctx, conformanceCacheRequest(handle, "conformance-host-cache-disabled", "conformance-cache-a", "scope-a", engine.PromptCacheDisabled))
 	if err != nil {
 		return err

@@ -23,6 +23,8 @@ var (
 	ErrNotFound = errors.New("memory: artifact not found")
 	// ErrQuarantined reports writes to a quarantined store.
 	ErrQuarantined = errors.New("memory: store is quarantined")
+	// ErrQuota reports writes exceeding the configured artifact byte cap.
+	ErrQuota = errors.New("memory: artifact byte quota exceeded")
 )
 
 // Visibility marks whether an artifact is agent-visible or evaluator-only.
@@ -80,6 +82,7 @@ type Artifact struct {
 	ExpiresAt          time.Time
 	Visibility         Visibility
 	Tainted            bool
+	QuarantineTainted  bool
 	Unauthorized       bool
 	Conflict           bool
 	Partial            bool
@@ -103,6 +106,7 @@ type Store struct {
 	now         func() time.Time
 	artifacts   map[string]Artifact
 	quarantined bool
+	maxBytes    int
 }
 
 // NewStore constructs a store with an explicit clock (time.Now when nil).
@@ -114,6 +118,14 @@ func NewStore(now func() time.Time) *Store {
 		now:       func() time.Time { return now().UTC() },
 		artifacts: make(map[string]Artifact),
 	}
+}
+
+// SetMaxBytes sets the total artifact value byte cap for this session store
+// (zero means no byte cap). It is configurable local policy.
+func (s *Store) SetMaxBytes(maxBytes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxBytes = maxBytes
 }
 
 // ValidateArtifact checks artifact metadata without mutating it.
@@ -205,6 +217,17 @@ func (s *Store) Write(artifact Artifact) (Artifact, error) {
 	} else {
 		artifact.Version = 1
 	}
+	if s.maxBytes > 0 {
+		total := len(artifact.Value)
+		for key, existing := range s.artifacts {
+			if key != artifact.Key && !existing.Invalidated {
+				total += len(existing.Value)
+			}
+		}
+		if total > s.maxBytes {
+			return Artifact{}, ErrQuota
+		}
+	}
 	now := s.now()
 	if artifact.ObservedAt.IsZero() {
 		artifact.ObservedAt = now
@@ -294,7 +317,13 @@ func (s *Store) Quarantine() {
 	defer s.mu.Unlock()
 	s.quarantined = true
 	for key, artifact := range s.artifacts {
+		if artifact.Tainted {
+			artifact.QuarantineTainted = false
+			s.artifacts[key] = artifact
+			continue
+		}
 		artifact.Tainted = true
+		artifact.QuarantineTainted = true
 		artifact.UpdatedAt = s.now()
 		s.artifacts[key] = artifact
 	}
@@ -308,8 +337,9 @@ func (s *Store) Release() {
 	defer s.mu.Unlock()
 	s.quarantined = false
 	for key, artifact := range s.artifacts {
-		if artifact.Tainted {
+		if artifact.QuarantineTainted {
 			artifact.Tainted = false
+			artifact.QuarantineTainted = false
 			artifact.UpdatedAt = s.now()
 			s.artifacts[key] = artifact
 		}

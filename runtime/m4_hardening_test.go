@@ -264,7 +264,7 @@ func TestM4EgressFailClosedContainmentRollbackAndRecoveryGuards(t *testing.T) {
 	if err := session.Recover(t.Context(), "still quarantined", prov); !engine.HasCode(err, engine.CodeUnavailable) {
 		t.Fatalf("Recover(trust quarantine) = %v, want unavailable", err)
 	}
-	if err := host.ApplyTrustSignal(runtime.TrustSignal{Kind: runtime.TrustSignalQuarantine, Value: "false", Reason: "external clear"}); err != nil {
+	if err := host.ApplyTrustSignal(runtime.TrustSignal{Kind: runtime.TrustSignalQuarantine, Value: "false", Ref: "quarantine://clear", Reason: "external clear"}); err != nil {
 		t.Fatalf("ApplyTrustSignal(clear) = %v", err)
 	}
 	if err := session.Recover(t.Context(), "operator reviewed", prov); err != nil {

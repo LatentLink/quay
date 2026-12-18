@@ -20,7 +20,7 @@ import (
 // envelope whose current usage is missing or explicitly unknown fails closed
 // with a structured degraded provider error instead of reporting Usage: 0.
 func (a *Adapter) ResourceBudgets(ctx context.Context) ([]contract.ResourceBudget, error) {
-	report, err := a.host.Resources(ctx, a.handle)
+	report, err := a.host.Resources(ctx, a.currentHandle())
 	if err != nil {
 		return nil, a.mapEngineError("resource", "RESOURCE_BUDGET_ERROR", err)
 	}

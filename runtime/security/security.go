@@ -20,6 +20,11 @@ const redactedValue = "[REDACTED]"
 
 const maxTrustSignals = 1024
 
+// DefaultMaxTrustClockSkew bounds how far in the future an external trust
+// signal timestamp may be relative to the local clock. It is configurable local
+// policy, not a DICE notional threshold.
+const DefaultMaxTrustClockSkew = 5 * time.Minute
+
 // Redactor replaces registered secret values and sensitive map keys.
 type Redactor struct {
 	mu      sync.RWMutex
@@ -270,26 +275,55 @@ func NewTrustBoundary(base TrustEvidence) *TrustBoundary {
 	return &TrustBoundary{evidence: cloneTrustEvidence(base), lastObserved: make(map[string]time.Time)}
 }
 
-// ApplyExternalSignal records an external trust signal and updates evidence.
-// Signals are applied atomically: a rejected signal leaves evidence unchanged,
-// and an out-of-order (older ObservedAt) signal for the same kind is refused.
+// ApplyExternalSignal records an external trust signal using the local wall
+// clock and DefaultMaxTrustClockSkew.
 func (t *TrustBoundary) ApplyExternalSignal(signal TrustSignal) error {
+	_, err := t.ApplyExternalSignalAt(signal, time.Now().UTC(), DefaultMaxTrustClockSkew)
+	return err
+}
+
+// ApplyExternalSignalAt records an external trust signal and updates evidence
+// atomically: a rejected signal leaves evidence unchanged. Future-dated signals
+// beyond maxFutureSkew are refused and never stored; out-of-order (older
+// ObservedAt) signals for the same axis are refused unless the stored
+// observation itself is a future-wedged timestamp beyond the skew window, in
+// which case an in-window signal re-anchors the axis (reanchored=true) so a
+// prior clock-skew wedge cannot block recovery forever. Clear/revoke signals
+// require an explicit reference or provenance source.
+func (t *TrustBoundary) ApplyExternalSignalAt(signal TrustSignal, now time.Time, maxFutureSkew time.Duration) (bool, error) {
 	if signal.Kind == "" {
-		return errors.New("security: trust signal kind must not be empty")
+		return false, errors.New("security: trust signal kind must not be empty")
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := signal.ObservedAt
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 	now = now.UTC()
+	observed := signal.ObservedAt
+	if observed.IsZero() {
+		observed = now
+	}
+	observed = observed.UTC()
+	if maxFutureSkew > 0 && observed.After(now.Add(maxFutureSkew)) {
+		return false, fmt.Errorf("security: %s trust signal observed at %s is beyond allowed future skew %s", signal.Kind, observed.Format(time.RFC3339Nano), maxFutureSkew)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	orderKind := signal.Kind
 	if orderKind == TrustSignalRevocation || orderKind == TrustSignalCredentialStatus {
 		orderKind = TrustSignalCredentialStatus
 	}
-	if last, ok := t.lastObserved[orderKind]; ok && now.Before(last) {
-		return fmt.Errorf("security: stale %s trust signal observed at %s before %s", signal.Kind, now.Format(time.RFC3339Nano), last.Format(time.RFC3339Nano))
+	reanchored := false
+	if last, ok := t.lastObserved[orderKind]; ok && observed.Before(last) {
+		if maxFutureSkew > 0 && last.After(now.Add(maxFutureSkew)) {
+			reanchored = true
+		} else {
+			return false, fmt.Errorf("security: stale %s trust signal observed at %s before %s", signal.Kind, observed.Format(time.RFC3339Nano), last.Format(time.RFC3339Nano))
+		}
+	}
+	requiresClearProvenance := (signal.Kind == TrustSignalQuarantine && signal.Value == "false") ||
+		(signal.Kind == TrustSignalCredentialStatus && signal.Value != "" && signal.Value != "revoked")
+	if requiresClearProvenance && strings.TrimSpace(signal.Ref) == "" && strings.TrimSpace(signal.Provenance.Source) == "" {
+		return false, fmt.Errorf("security: %s clear/update signal requires ref or provenance source", signal.Kind)
 	}
 	next := cloneTrustEvidence(t.evidence)
 	switch signal.Kind {
@@ -300,21 +334,21 @@ func (t *TrustBoundary) ApplyExternalSignal(signal TrustSignal) error {
 		case "false":
 			next.Quarantined = false
 		default:
-			return fmt.Errorf("security: quarantine value %q must be true or false", signal.Value)
+			return false, fmt.Errorf("security: quarantine value %q must be true or false", signal.Value)
 		}
 	case TrustSignalRevocation:
 		if strings.TrimSpace(signal.Ref) == "" {
-			return errors.New("security: revocation signal requires ref")
+			return false, errors.New("security: revocation signal requires ref")
 		}
 		next.CredentialStatus = "revoked"
 		next.RevocationRef = new(signal.Ref)
 	case TrustSignalCredentialStatus:
 		if strings.TrimSpace(signal.Value) == "" {
-			return errors.New("security: credential_status signal requires value")
+			return false, errors.New("security: credential_status signal requires value")
 		}
 		if signal.Value == "revoked" {
 			if strings.TrimSpace(signal.Ref) == "" {
-				return errors.New("security: revoked credential_status requires ref")
+				return false, errors.New("security: revoked credential_status requires ref")
 			}
 			next.RevocationRef = new(signal.Ref)
 		} else {
@@ -323,31 +357,31 @@ func (t *TrustBoundary) ApplyExternalSignal(signal TrustSignal) error {
 		next.CredentialStatus = signal.Value
 	case TrustSignalIdentity:
 		if strings.TrimSpace(signal.Value) == "" {
-			return errors.New("security: identity signal requires value")
+			return false, errors.New("security: identity signal requires value")
 		}
 		next.IdentityRef = signal.Value
 	case TrustSignalAttestation:
 		if strings.TrimSpace(signal.Ref) == "" {
-			return errors.New("security: attestation signal requires ref")
+			return false, errors.New("security: attestation signal requires ref")
 		}
 		next.AttestationRef = new(signal.Ref)
 	default:
-		return fmt.Errorf("security: unknown trust signal kind %q", signal.Kind)
+		return false, fmt.Errorf("security: unknown trust signal kind %q", signal.Kind)
 	}
-	if !now.Before(next.UpdatedAt) {
-		next.UpdatedAt = now
+	if !observed.Before(next.UpdatedAt) {
+		next.UpdatedAt = observed
 	}
 	t.evidence = next
 	if t.lastObserved == nil {
 		t.lastObserved = make(map[string]time.Time)
 	}
-	t.lastObserved[orderKind] = now
+	t.lastObserved[orderKind] = observed
 	t.applied = true
 	t.signals = append(t.signals, signal)
 	if len(t.signals) > maxTrustSignals {
 		t.signals = slices.Clone(t.signals[len(t.signals)-maxTrustSignals:])
 	}
-	return nil
+	return reanchored, nil
 }
 
 // Evidence returns the current trust evidence and whether any external signal

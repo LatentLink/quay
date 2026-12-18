@@ -13,6 +13,16 @@ import (
 	"github.com/LatentLink/quay/engine"
 )
 
+// Provider-neutral sentinel error classes a client may return so the adapter
+// can map failures without copying raw provider text. Structured *engine.Error
+// values are preserved directly and take precedence.
+var (
+	ErrRateLimited = errors.New("closedprovider: rate limited")
+	ErrCapacity    = errors.New("closedprovider: capacity exhausted")
+	ErrTimeout     = errors.New("closedprovider: provider timeout")
+	ErrAuth        = errors.New("closedprovider: authentication or authorization failed")
+)
+
 // Message is one role/content message in the provider-neutral API surface.
 type Message struct {
 	Role    string
@@ -898,8 +908,17 @@ func mapClientError(op string, err error) *engine.Error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return engine.MapError(op, err)
 	}
-	// Never copy provider error text/causes into agent-visible structured errors.
-	return engine.NewError(engine.ErrInternal, engine.CodeInternal, op, "closed provider request failed")
+	switch {
+	case errors.Is(err, ErrRateLimited), errors.Is(err, ErrCapacity):
+		return engine.NewError(engine.ErrCapacity, engine.CodeCapacity, op, "closed provider capacity/rate limit unavailable", engine.WithRetryable(true))
+	case errors.Is(err, ErrTimeout):
+		return engine.NewError(engine.ErrTimeout, engine.CodeTimeout, op, "closed provider request timed out", engine.WithRetryable(true))
+	case errors.Is(err, ErrAuth):
+		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, op, "closed provider authentication/authorization failed", engine.WithRetryable(false))
+	default:
+		// Never copy provider error text/causes into agent-visible structured errors.
+		return engine.NewError(engine.ErrInternal, engine.CodeInternal, op, "closed provider request failed")
+	}
 }
 
 func normalizeUsage(usage engine.Usage) engine.Usage {

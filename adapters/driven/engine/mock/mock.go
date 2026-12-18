@@ -57,7 +57,7 @@ type Engine struct {
 	mu       sync.Mutex
 	loaded   map[engine.ModelHandle]*loadedModel
 	active   map[engine.RequestID]activeRequest
-	sessions map[cacheKey]int
+	sessions map[cacheKey]mockCacheEntry
 	nextID   int
 	shutdown bool
 }
@@ -79,6 +79,11 @@ type cacheKey struct {
 	session engine.SessionID
 }
 
+type mockCacheEntry struct {
+	prompt string
+	tokens int
+}
+
 // New constructs a deterministic mock engine.
 func New(opts ...Option) *Engine {
 	e := &Engine{
@@ -89,7 +94,7 @@ func New(opts ...Option) *Engine {
 		contextWindow: 4096,
 		loaded:        make(map[engine.ModelHandle]*loadedModel),
 		active:        make(map[engine.RequestID]activeRequest),
-		sessions:      make(map[cacheKey]int),
+		sessions:      make(map[cacheKey]mockCacheEntry),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -687,7 +692,7 @@ func (e *Engine) generateResult(descriptor engine.ModelDescriptor, request engin
 	}
 	output := strings.Join(outputWords, " ")
 
-	cacheReport := e.cacheReport(descriptor, request, len(inputTokens))
+	cacheReport := e.cacheReport(descriptor, request, inputTokens)
 	applied := engine.AppliedGeneration{
 		ModelID:          descriptor.ID,
 		ModelVersion:     descriptor.Version,
@@ -910,7 +915,7 @@ func (e *Engine) unregister(stream *stream) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.GenerateRequest, inputTokens int) engine.CacheReport {
+func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.GenerateRequest, inputTokens []engine.Token) engine.CacheReport {
 	cacheMode := request.Cache.PromptCache.Normalized()
 	cacheScope := descriptor.Caches.PromptPrefix
 	if cacheMode == engine.PromptCacheDisabled {
@@ -919,7 +924,10 @@ func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.G
 	if cacheScope == engine.CacheScopeDisabled {
 		return engine.CacheReport{PromptCacheScope: engine.CacheScopeDisabled, PromptCacheReason: "prompt cache disabled"}
 	}
-	partition := fmt.Sprintf("%s|%s|%s", request.ModelHandle, request.Session.MemoryScope, request.Session.SessionID)
+	// Length-prefix scope/session components so distinct pairs cannot render the
+	// same partition identity.
+	partition := fmt.Sprintf("%s|%d:%s:%s", request.ModelHandle, len(request.Session.MemoryScope), request.Session.MemoryScope, request.Session.SessionID)
+	prompt := mockPromptSignature(request, inputTokens)
 	if len(request.Context) == 0 && len(request.Session.ContextRefs) == 0 {
 		return engine.CacheReport{
 			PromptCacheScope: cacheScope, PromptCacheEnforced: true, PromptCachePartition: partition,
@@ -928,9 +936,9 @@ func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.G
 	key := cacheKey{handle: request.ModelHandle, scope: request.Session.MemoryScope, session: request.Session.SessionID}
 	e.mu.Lock()
 	previous, seen := e.sessions[key]
-	e.sessions[key] = inputTokens
+	e.sessions[key] = mockCacheEntry{prompt: prompt, tokens: len(inputTokens)}
 	e.mu.Unlock()
-	if !seen {
+	if !seen || !strings.HasPrefix(prompt, previous.prompt) {
 		return engine.CacheReport{
 			PromptCacheScope: cacheScope, PromptCacheEnforced: true, PromptCachePartition: partition,
 		}
@@ -938,10 +946,23 @@ func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.G
 	return engine.CacheReport{
 		PromptCacheScope:        cacheScope,
 		PromptCacheHit:          true,
-		PromptCacheReusedTokens: min(previous, inputTokens),
+		PromptCacheReusedTokens: min(previous.tokens, len(inputTokens)),
 		PromptCacheEnforced:     true,
 		PromptCachePartition:    partition,
 	}
+}
+
+func mockPromptSignature(request engine.GenerateRequest, inputTokens []engine.Token) string {
+	parts := make([]string, 0, len(request.Context)+len(inputTokens)+1)
+	for _, message := range request.Context {
+		for _, part := range message.Parts {
+			parts = append(parts, message.Role+":"+part.Text)
+		}
+	}
+	for _, token := range inputTokens {
+		parts = append(parts, token.Text)
+	}
+	return strings.Join(parts, "\x00")
 }
 
 func capabilityAvailableForHook(descriptor engine.ModelDescriptor, kind engine.DeepHookKind) bool {

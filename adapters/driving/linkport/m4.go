@@ -2,6 +2,7 @@ package linkport
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -106,22 +107,59 @@ func (a *Adapter) ApplyControl(ctx context.Context, session runtime.SessionRef, 
 // explicit runtime/operator action.
 func (a *Adapter) ApplyContainment(ctx context.Context, session runtime.SessionRef, request contract.ContainmentRequest) error {
 	provenance := engine.Provenance{Source: request.Provenance.Source, Version: request.Provenance.Version}
-	if strings.TrimSpace(string(session.SessionID)) == "" {
-		scope := strings.TrimSpace(session.Scope)
-		if scope == "" {
-			scope = a.sessionScope
+	sessionID := strings.TrimSpace(string(session.SessionID))
+	targetScope := strings.TrimSpace(session.Scope)
+	if targetScope == "" {
+		targetScope = a.sessionScope
+	}
+	if requestedScope := strings.TrimSpace(request.Scope); requestedScope != "" {
+		if requestedScope != a.sessionScope || targetScope != requestedScope {
+			return a.newError(contract.ErrorCategoryMalformedInput, "CONTAINMENT_SCOPE_MISMATCH",
+				fmt.Sprintf("containment scope %q does not match adapter/target scope %q", requestedScope, a.sessionScope),
+				"containment", false, nil)
 		}
-		if err := a.host.ContainScope(ctx, scope, request.Reason, provenance); err != nil {
+		targetScope = requestedScope
+	}
+	if sessionID == "" {
+		if err := a.host.ContainScope(ctx, targetScope, request.Reason, provenance); err != nil {
 			return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 		}
 		return nil
 	}
-	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
+	target, err := a.host.OpenSession(ctx, runtime.SessionRef{SessionID: engine.SessionID(sessionID), Scope: targetScope})
 	if err != nil {
 		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 	}
 	if err := target.Contain(ctx, request.Reason, provenance); err != nil {
 		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+	}
+	return nil
+}
+
+// ContainContainment is the optional southbound Linkport ContainmentProvider
+// hook: it maps endpoint containment to reversible runtime containment using
+// the adapter's configured agent scope (empty request.Scope) or a matching
+// explicit scope. It refuses cross-agent scopes.
+func (a *Adapter) ContainContainment(ctx context.Context, request contract.ContainmentRequest) error {
+	return a.ApplyContainment(ctx, runtime.SessionRef{}, request)
+}
+
+// ReleaseContainment is the optional southbound ContainmentProvider release
+// hook: it releases reversible scope containment while preserving runtime
+// state. Fail-closed trust/data quarantine guards still apply.
+func (a *Adapter) ReleaseContainment(ctx context.Context, request contract.ContainmentRequest) error {
+	scope := strings.TrimSpace(request.Scope)
+	if scope == "" {
+		scope = a.sessionScope
+	}
+	if scope != a.sessionScope {
+		return a.newError(contract.ErrorCategoryMalformedInput, "CONTAINMENT_SCOPE_MISMATCH",
+			fmt.Sprintf("containment release scope %q does not match adapter scope %q", scope, a.sessionScope),
+			"containment", false, nil)
+	}
+	provenance := engine.Provenance{Source: request.Provenance.Source, Version: request.Provenance.Version}
+	if err := a.host.ReleaseScope(ctx, scope, request.Reason, provenance); err != nil {
+		return a.mapEngineError("containment", "CONTAINMENT_RELEASE_ERROR", err)
 	}
 	return nil
 }

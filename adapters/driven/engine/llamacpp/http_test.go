@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/LatentLink/quay/adapters/driven/engine/llamacpp"
 	"github.com/LatentLink/quay/engine"
@@ -99,6 +100,10 @@ func TestHTTPProtocolMappingStreamingAndErrorSafety(t *testing.T) {
 	status, _, err := protocol.Health(t.Context(), "")
 	if err != nil || status != engine.HealthReady {
 		t.Fatalf("Health() = %s, %v", status, err)
+	}
+	usage, devices, err := protocol.Resources(t.Context(), "")
+	if err != nil || len(usage) != 0 || len(devices) != 0 {
+		t.Fatalf("Resources(empty baseline) = %+v, %+v, %v", usage, devices, err)
 	}
 	tokens, err := protocol.Tokenize(t.Context(), "", engine.TokenizeRequest{Input: engine.Input{Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "hello world"}}}})
 	if err != nil || len(tokens.Tokens) != 3 || tokens.Tokens[0].ID != 1 {
@@ -269,4 +274,35 @@ func TestHTTPProtocolRedirectTruncatedStreamOOMAndLocalhost(t *testing.T) {
 		t.Fatalf("Recv(truncated) = %v, want malformed", err)
 	}
 	_ = stream.Close()
+}
+
+func TestHTTPProtocolTimeoutBoundsHungServer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	protocol, err := llamacpp.NewHTTPProtocol(llamacpp.HTTPConfig{
+		BaseURL: server.URL, Model: "llama-test", Timeout: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPProtocol() = %v", err)
+	}
+	start := time.Now()
+	_, err = protocol.Complete(t.Context(), "", llamacpp.CompletionRequest{
+		RequestID: "req-timeout", SessionKey: "5:scope:s1",
+		Messages: []llamacpp.Message{{Role: "user", Content: "hello"}},
+	})
+	if !engine.HasCode(err, engine.CodeTimeout) {
+		t.Fatalf("Complete(hung server) = %v, want TIMEOUT", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("Complete timeout took %s", time.Since(start))
+	}
+	if _, err := llamacpp.NewHTTPProtocol(llamacpp.HTTPConfig{BaseURL: server.URL, Model: "llama-test", Timeout: -time.Second}); err == nil {
+		t.Fatal("negative HTTP timeout accepted")
+	}
 }

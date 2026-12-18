@@ -293,7 +293,7 @@ func TestM4BindingNilFailureSignalMemoryRedactionControlAliasAndTrustClear(t *te
 		t.Fatalf("ApplyTrustSignal(revocation) = %v", err)
 	}
 	if err := host.ApplyTrustSignal(runtime.TrustSignal{
-		Kind: runtime.TrustSignalCredentialStatus, Value: contract.CredentialStatusValid,
+		Kind: runtime.TrustSignalCredentialStatus, Value: contract.CredentialStatusValid, Ref: "credential://valid",
 	}); err != nil {
 		t.Fatalf("ApplyTrustSignal(credential valid) = %v", err)
 	}

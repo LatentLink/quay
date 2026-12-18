@@ -125,7 +125,7 @@ func (f *fakeProtocol) Stream(_ context.Context, _ engine.ModelHandle, request l
 			{Text: "hello ", Model: "llama-test"},
 			{Done: true, FinishReason: engine.FinishReasonStop, Usage: engine.Usage{InputTokens: 2, OutputTokens: 3}, Model: "llama-test"},
 		}
-		if request.CacheEnabled {
+		if request.CacheEnabled && !f.omitCacheReceipt {
 			chunks[len(chunks)-1].Cache = engine.CacheReport{
 				PromptCacheScope: request.CacheScope, PromptCacheEnforced: true, PromptCachePartition: request.CacheKey,
 			}
@@ -133,7 +133,7 @@ func (f *fakeProtocol) Stream(_ context.Context, _ engine.ModelHandle, request l
 		f.stream = &fakeStream{chunks: chunks}
 		return f.stream, nil
 	}
-	if request.CacheEnabled {
+	if request.CacheEnabled && !f.omitCacheReceipt {
 		chunks := make([]llamacpp.CompletionChunk, len(f.stream.chunks))
 		copy(chunks, f.stream.chunks)
 		for i := range chunks {
@@ -568,7 +568,45 @@ func TestLlamaCppCacheReceiptRequiredAndHTTPProtocolRefusesSessionCache(t *testi
 	if _, err := adapter.Generate(t.Context(), request); !engine.HasCode(err, engine.CodeMalformedOutput) {
 		t.Fatalf("Generate(missing receipt) = %v, want malformed", err)
 	}
+	stream, err := adapter.Stream(t.Context(), request)
+	if err != nil {
+		t.Fatalf("Stream(missing receipt) setup = %v", err)
+	}
+	for {
+		_, nextErr := stream.Next()
+		if nextErr == nil {
+			continue
+		}
+		if !engine.HasCode(nextErr, engine.CodeMalformedOutput) {
+			t.Fatalf("Stream(missing receipt) = %v, want malformed", nextErr)
+		}
+		break
+	}
+	_ = stream.Close()
+	// A forged/unrelated partition identity is not accepted as proof.
+	protocol.response.Cache = engine.CacheReport{
+		PromptCacheScope: engine.CacheScopeSession, PromptCacheEnforced: true, PromptCachePartition: "unrelated-partition",
+	}
+	if _, err := adapter.Generate(t.Context(), request); !engine.HasCode(err, engine.CodeMalformedOutput) {
+		t.Fatalf("Generate(wrong partition) = %v, want malformed", err)
+	}
+	protocol.response.Cache = engine.CacheReport{}
 	protocol.omitCacheReceipt = false
+
+	// Disabled adapter configuration reports the true reason, not "by request".
+	disabledAdapter := newAdapter(t, protocol, nil)
+	disabledHandle := loadWarm(t, disabledAdapter, disabledAdapter.Descriptor())
+	disabledReq := request
+	disabledReq.ModelHandle = disabledHandle
+	disabledReq.RequestID = "req-config-disabled"
+	disabledResult, err := disabledAdapter.Generate(t.Context(), disabledReq)
+	if err != nil {
+		t.Fatalf("Generate(config disabled) = %v", err)
+	}
+	if disabledResult.Stats.Cache.PromptCacheScope != engine.CacheScopeDisabled ||
+		!strings.Contains(disabledResult.Stats.Cache.PromptCacheReason, "configuration") {
+		t.Fatalf("config-disabled cache report = %+v", disabledResult.Stats.Cache)
+	}
 
 	httpProtocol, err := llamacpp.NewHTTPProtocol(llamacpp.HTTPConfig{BaseURL: "http://127.0.0.1:8080", Model: "llama-test"})
 	if err != nil {

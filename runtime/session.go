@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -156,6 +157,8 @@ type Session struct {
 	activeSeq    uint64
 	modelMu      sync.RWMutex
 	modelID      engine.ModelID
+	activityMu   sync.Mutex
+	lastActivity time.Time
 }
 
 type activeWork struct {
@@ -177,21 +180,30 @@ func (h *Host) OpenSession(ctx context.Context, ref SessionRef) (*Session, error
 		return nil, err
 	}
 	key := sessionKey{scope: ref.Scope, id: ref.SessionID}
+	if err := h.makeRoomForSession(ctx); err != nil {
+		return nil, err
+	}
 	h.sessionsMu.Lock()
 	defer h.sessionsMu.Unlock()
 	if existing, ok := h.sessions[key]; ok {
+		existing.touch()
 		return existing, nil
 	}
+	contextStore := ctxstore.NewStore()
+	contextStore.SetMaxBytes(h.config.MaxContextBytes)
+	memoryStore := memory.NewStore(h.now)
+	memoryStore.SetMaxBytes(h.config.MaxArtifactBytes)
 	session := &Session{
 		host:         h,
 		ref:          ref,
-		context:      ctxstore.NewStore(),
-		memory:       memory.NewStore(h.now),
+		context:      contextStore,
+		memory:       memoryStore,
 		metrics:      measure.NewTracker(h.now, h.timebase),
 		control:      control.NewState(h.now),
 		containment:  containment.NewController(h.now, h.config.ContainmentMaxEvents),
 		active:       make(map[uint64]activeWork),
 		activeModels: make(map[engine.ModelID]int),
+		lastActivity: h.now().UTC(),
 	}
 	if latch, ok := h.scopeContainment[ref.Scope]; ok {
 		_, _ = session.containment.Apply(containment.ActionContain, ref.SessionID, latch.reason, latch.provenance,
@@ -205,7 +217,11 @@ func (s *Session) check(ctx context.Context, op string) error {
 	if err := engine.ContextError(ctx, op); err != nil {
 		return err
 	}
-	return s.host.closedError(op)
+	if err := s.host.closedError(op); err != nil {
+		return err
+	}
+	s.touch()
+	return nil
 }
 
 func (s *Session) ensureOperational(ctx context.Context, op string) error {
@@ -228,6 +244,7 @@ func (s *Session) ensureOperational(ctx context.Context, op string) error {
 func (s *Session) beginActive(ctx context.Context, modelID engine.ModelID, cancelAdapter func(context.Context) error) (context.Context, func(), error) {
 	activeCtx, cancel := context.WithCancel(ctx)
 	s.activeMu.Lock()
+	s.touch()
 	if latch, contained := s.host.scopeContained(s.ref.Scope); contained {
 		s.activeMu.Unlock()
 		cancel()
@@ -353,6 +370,9 @@ func (s *Session) AppendContext(ctx context.Context, entry ContextEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.context.Append(entry); err != nil {
+		if errors.Is(err, ctxstore.ErrQuota) {
+			return engine.NewError(engine.ErrCapacity, engine.CodeCapacity, "append_context", err.Error(), engine.WithCause(err))
+		}
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "append_context", err.Error(), engine.WithCause(err))
 	}
 	return nil
@@ -416,6 +436,7 @@ func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBud
 			}
 		}
 	}
+	excludedConflictOrPartial := 0
 	if len(refs) > 0 {
 		for _, artifact := range s.memory.ListVisible(MemoryVisibilityAgent) {
 			if artifact.ContextRef == "" {
@@ -429,6 +450,10 @@ func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBud
 				}
 			}
 			if !refMatched {
+				continue
+			}
+			if len(artifact.Value) == 0 || artifact.Conflict || artifact.Partial {
+				excludedConflictOrPartial++
 				continue
 			}
 			entries = append(entries, contextEntryFromArtifact(artifact))
@@ -448,6 +473,13 @@ func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBud
 	if err != nil {
 		return ContextAssembly{}, nil, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "assemble_context", err.Error(), engine.WithCause(err))
 	}
+	if excludedConflictOrPartial > 0 {
+		assembly.Degradation = append(assembly.Degradation, engine.DegradationRecord{
+			Policy: "context_ref_filter", KeptTokens: assembly.KeptTokens,
+			Clamps: []string{"conflicting_or_partial_artifact_excluded"},
+			Reason: "conflicting/partial/empty artifact excluded from automatic context",
+		})
+	}
 	return s.host.redactContextAssembly(assembly), unresolved, nil
 }
 
@@ -459,19 +491,36 @@ func contextEntryFromArtifact(artifact MemoryArtifact) ContextEntry {
 		Provenance: artifact.Provenance, Confidence: confidence,
 		Visibility: "agent", ObservedAt: artifact.ObservedAt, Freshness: artifact.Freshness,
 		ExpiresAt: artifact.ExpiresAt, Tainted: artifact.Tainted, Unauthorized: artifact.Unauthorized,
+		Conflict: artifact.Conflict, Partial: artifact.Partial,
 		SourcePeer: artifact.SourcePeer, ProvenanceVerified: artifact.ProvenanceVerified,
 	}
 }
 
 // CompactContext truncates/compacts stored context under budget.
 func (s *Session) CompactContext(ctx context.Context, budget ContextBudget) (ContextAssembly, error) {
+	return s.compactContext(ctx, budget, false)
+}
+
+// CompactAgentContext compacts only agent-visible context, preserving
+// evaluator-only entries unchanged for the agent-facing view.
+func (s *Session) CompactAgentContext(ctx context.Context, budget ContextBudget) (ContextAssembly, error) {
+	return s.compactContext(ctx, budget, true)
+}
+
+func (s *Session) compactContext(ctx context.Context, budget ContextBudget, agentOnly bool) (ContextAssembly, error) {
 	if err := s.ensureOperational(ctx, "compact_context"); err != nil {
 		return ContextAssembly{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	budget = s.host.contextBudget(budget)
-	assembly, err := s.context.Compact(budget, s.host.now().UTC())
+	var assembly ContextAssembly
+	var err error
+	if agentOnly {
+		assembly, err = s.context.CompactAgent(budget, s.host.now().UTC())
+	} else {
+		assembly, err = s.context.Compact(budget, s.host.now().UTC())
+	}
 	if err != nil {
 		return ContextAssembly{}, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "compact_context", err.Error(), engine.WithCause(err))
 	}
@@ -491,6 +540,17 @@ func (s *Session) CompactContext(ctx context.Context, budget ContextBudget) (Con
 func (s *Session) ClearContext() {
 	s.mu.Lock()
 	s.context.Clear()
+	s.mu.Unlock()
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "context_cleared", Severity: "info", Visibility: TelemetryVisibilityAgent,
+	})
+}
+
+// ClearAgentContext removes only agent-visible context entries, preserving
+// evaluator-only entries for audit/evaluation callers.
+func (s *Session) ClearAgentContext() {
+	s.mu.Lock()
+	s.context.ClearAgent()
 	s.mu.Unlock()
 	s.emitSessionTelemetry(TelemetryEvent{
 		EventType: "context_cleared", Severity: "info", Visibility: TelemetryVisibilityAgent,
@@ -558,13 +618,41 @@ func (s *Session) InvalidateArtifact(ctx context.Context, key string) error {
 	return nil
 }
 
+// InvalidateArtifact invalidates an artifact while retaining history for
+// rollback.
+// (InvalidateAgentArtifact below restricts agent-facing callers to agent-visible artifacts.)
+
+// InvalidateAgentArtifact invalidates only an agent-visible artifact; missing
+// or evaluator-only keys return NotFound without an existence oracle.
+func (s *Session) InvalidateAgentArtifact(ctx context.Context, key string) error {
+	if err := s.ensureOperational(ctx, "invalidate_artifact"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	artifact, err := s.memory.Read(key)
+	if err != nil || artifact.Visibility != MemoryVisibilityAgent {
+		return mapMemoryError("invalidate_artifact", memory.ErrNotFound)
+	}
+	if err := s.memory.Invalidate(key); err != nil {
+		return mapMemoryError("invalidate_artifact", err)
+	}
+	return nil
+}
+
 // ResolveArtifactConflict explicitly clears a sticky cross-source conflict
-// marker after the caller has reconciled the artifact; it preserves value and
-// version history and does not decide truth/fusion policy.
-func (s *Session) ResolveArtifactConflict(ctx context.Context, key string) error {
+// marker after the caller has reconciled the artifact with a reason/provenance;
+// it preserves value and version history and does not decide truth/fusion
+// policy.
+func (s *Session) ResolveArtifactConflict(ctx context.Context, key, reason string, provenance engine.Provenance) error {
 	if err := s.ensureOperational(ctx, "resolve_artifact_conflict"); err != nil {
 		return err
 	}
+	reason = strings.TrimSpace(s.host.redactString(reason))
+	if reason == "" {
+		return invalid("resolve_artifact_conflict", "reason", "must not be empty")
+	}
+	provenance = s.host.redactProvenance(provenance)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.memory.ResolveConflict(key); err != nil {
@@ -572,9 +660,26 @@ func (s *Session) ResolveArtifactConflict(ctx context.Context, key string) error
 	}
 	s.emitSessionTelemetry(TelemetryEvent{
 		EventType: "artifact_conflict_resolved", Severity: "info", Visibility: TelemetryVisibilityEvaluator,
-		Payload: map[string]any{"key": s.host.redactString(key)},
+		Provenance: provenance,
+		Payload:    map[string]any{"key": s.host.redactString(key), "reason": reason},
 	})
 	return nil
+}
+
+// ResolveAgentArtifactConflict resolves a conflict only on an agent-visible
+// artifact; evaluator-only/missing keys return NotFound without an oracle.
+func (s *Session) ResolveAgentArtifactConflict(ctx context.Context, key, reason string, provenance engine.Provenance) error {
+	if err := s.ensureOperational(ctx, "resolve_artifact_conflict"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	artifact, err := s.memory.Read(key)
+	visible := err == nil && artifact.Visibility == MemoryVisibilityAgent
+	s.mu.Unlock()
+	if !visible {
+		return mapMemoryError("resolve_artifact_conflict", memory.ErrNotFound)
+	}
+	return s.ResolveArtifactConflict(ctx, key, reason, provenance)
 }
 
 // ListArtifacts returns all active artifacts sorted by key (including
@@ -874,6 +979,8 @@ func mapMemoryError(op string, err error) error {
 		return engine.NewError(engine.ErrNotFound, engine.CodeNotFound, op, err.Error(), engine.WithCause(err))
 	case errors.Is(err, memory.ErrQuarantined):
 		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, op, err.Error(), engine.WithCause(err))
+	case errors.Is(err, memory.ErrQuota):
+		return engine.NewError(engine.ErrCapacity, engine.CodeCapacity, op, err.Error(), engine.WithCause(err))
 	default:
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, op, err.Error(), engine.WithCause(err))
 	}
@@ -887,6 +994,8 @@ func mapKVError(op string, err error) error {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, op, err.Error(), engine.WithCause(err))
 	case errors.Is(err, kv.ErrHandleMismatch):
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, op, err.Error(), engine.WithCause(err))
+	case errors.Is(err, kv.ErrCheckpointTooLarge):
+		return engine.NewError(engine.ErrCapacity, engine.CodeCapacity, op, err.Error(), engine.WithCause(err))
 	default:
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, op, err.Error(), engine.WithCause(err))
 	}

@@ -24,28 +24,36 @@ const SchemaVersion = "quay-repro/v1"
 
 // RuntimeConfig records effective runtime configuration.
 type RuntimeConfig struct {
-	Environment             string
-	RuntimeVersion          string
-	TruncationPolicy        string
-	TimebaseID              string
-	TimebaseMonotonic       bool
-	PromptCacheMode         engine.PromptCacheMode
-	ParallelSlots           int
-	ContextWindowPerSlot    int
-	EffectiveContextTokens  int
-	KVCheckpointPersistence string
-	KVCheckpointRetention   int
-	TelemetryRetention      int
-	ContainmentMaxEvents    int
-	MaxConcurrentRequests   int
-	MaxQueuedRequests       int
-	PerSessionMaxConcurrent int
-	PerSessionMaxQueued     int
-	RecoveryBlastRadius     string
-	AutoRecoverOnFailure    bool
-	FixedModels             bool
-	HiddenLearning          bool
-	EgressAllowed           bool
+	Environment               string
+	RuntimeVersion            string
+	TruncationPolicy          string
+	TimebaseID                string
+	TimebaseMonotonic         bool
+	PromptCacheMode           engine.PromptCacheMode
+	ParallelSlots             int
+	ContextWindowPerSlot      int
+	EffectiveContextTokens    int
+	KVCheckpointPersistence   string
+	KVCheckpointRetention     int
+	TelemetryRetention        int
+	ContainmentMaxEvents      int
+	TrustMaxClockSkewNanos    int64
+	MaxSessions               int
+	SessionIdleTTLNanos       int64
+	KVCheckpointMaxBytes      int
+	MaxContextBytes           int
+	MaxArtifactBytes          int
+	MaxConcurrentRequests     int
+	MaxQueuedRequests         int
+	PerSessionMaxConcurrent   int
+	PerSessionMaxQueued       int
+	RecoveryBlastRadius       string
+	AutoRecoverOnFailure      bool
+	RecoveryRecentWindowNanos int64
+	AutoRecoverCooldownNanos  int64
+	FixedModels               bool
+	HiddenLearning            bool
+	EgressAllowed             bool
 }
 
 // HardwareAssumptions records engine-reported devices/precision assumptions.
@@ -156,6 +164,11 @@ func (b Bundle) Validate() error {
 	}
 	if !b.Runtime.PromptCacheMode.Valid() {
 		return fmt.Errorf("repro: invalid prompt_cache_mode %q", b.Runtime.PromptCacheMode)
+	}
+	if b.Runtime.TrustMaxClockSkewNanos < 0 || b.Runtime.MaxSessions < 0 || b.Runtime.SessionIdleTTLNanos < 0 ||
+		b.Runtime.KVCheckpointMaxBytes < 0 || b.Runtime.MaxContextBytes < 0 || b.Runtime.MaxArtifactBytes < 0 ||
+		b.Runtime.RecoveryRecentWindowNanos < 0 || b.Runtime.AutoRecoverCooldownNanos < 0 {
+		return errors.New("repro: runtime resource/lifecycle/trust bounds must be non-negative")
 	}
 	if b.Cache.RuntimePromptCache != b.Runtime.PromptCacheMode {
 		return errors.New("repro: cache runtime prompt mode must match runtime configuration")
@@ -274,6 +287,14 @@ func Compare(expected, actual Bundle) AuditResult {
 	check("runtime.per_session_max_queued", expected.Runtime.PerSessionMaxQueued, actual.Runtime.PerSessionMaxQueued)
 	check("runtime.recovery_blast_radius", expected.Runtime.RecoveryBlastRadius, actual.Runtime.RecoveryBlastRadius)
 	check("runtime.auto_recover_on_failure", expected.Runtime.AutoRecoverOnFailure, actual.Runtime.AutoRecoverOnFailure)
+	check("runtime.recovery_recent_window", expected.Runtime.RecoveryRecentWindowNanos, actual.Runtime.RecoveryRecentWindowNanos)
+	check("runtime.auto_recover_cooldown", expected.Runtime.AutoRecoverCooldownNanos, actual.Runtime.AutoRecoverCooldownNanos)
+	check("runtime.trust_max_clock_skew", expected.Runtime.TrustMaxClockSkewNanos, actual.Runtime.TrustMaxClockSkewNanos)
+	check("runtime.max_sessions", expected.Runtime.MaxSessions, actual.Runtime.MaxSessions)
+	check("runtime.session_idle_ttl", expected.Runtime.SessionIdleTTLNanos, actual.Runtime.SessionIdleTTLNanos)
+	check("runtime.kv_checkpoint_max_bytes", expected.Runtime.KVCheckpointMaxBytes, actual.Runtime.KVCheckpointMaxBytes)
+	check("runtime.max_context_bytes", expected.Runtime.MaxContextBytes, actual.Runtime.MaxContextBytes)
+	check("runtime.max_artifact_bytes", expected.Runtime.MaxArtifactBytes, actual.Runtime.MaxArtifactBytes)
 	check("runtime.fixed_models", expected.Runtime.FixedModels, actual.Runtime.FixedModels)
 	check("runtime.hidden_learning", expected.Runtime.HiddenLearning, actual.Runtime.HiddenLearning)
 	check("runtime.egress_allowed", expected.Runtime.EgressAllowed, actual.Runtime.EgressAllowed)

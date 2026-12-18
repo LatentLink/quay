@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LatentLink/quay/engine"
+	"github.com/LatentLink/quay/runtime/containment"
 	"github.com/LatentLink/quay/runtime/control"
 	"github.com/LatentLink/quay/runtime/security"
 	"github.com/LatentLink/quay/runtime/telemetry"
@@ -103,6 +104,7 @@ type IsolationReport struct {
 	EgressBlockedSessions  []SessionRef
 	BlastRadius            int
 	DroppedTelemetryEvents uint64
+	EvictedTelemetryEvents uint64
 	Notes                  []string
 }
 
@@ -128,24 +130,139 @@ func (h *Host) RedactMap(values map[string]any) map[string]any {
 }
 
 // ApplyTrustSignal accepts an external revocation/quarantine/credential/
-// identity/attestation signal and records it without deciding trust policy.
+// identity/attestation signal and records it host-wide without deciding trust
+// policy. Host-wide signals apply to every scope; shared-host callers should
+// use ApplyTrustSignalForScope for per-agent isolation.
 func (h *Host) ApplyTrustSignal(signal TrustSignal) error {
-	if err := h.trust.ApplyExternalSignal(signal); err != nil {
+	return h.applyTrustSignal("", signal)
+}
+
+// ApplyTrustSignalForScope applies an external trust signal to one configured
+// agent/session scope so bindings/evidence for other scopes are unaffected.
+func (h *Host) ApplyTrustSignalForScope(scope string, signal TrustSignal) error {
+	if strings.TrimSpace(scope) == "" {
+		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "trust_signal", "scope must not be empty",
+			engine.WithDetail("scope", scope))
+	}
+	return h.applyTrustSignal(scope, signal)
+}
+
+func (h *Host) applyTrustSignal(scope string, signal TrustSignal) error {
+	boundary, err := h.trustBoundaryForScope(scope)
+	if err != nil {
+		return err
+	}
+	reanchored, err := boundary.ApplyExternalSignalAt(signal, h.now().UTC(), h.config.TrustMaxClockSkew)
+	if err != nil {
+		redacted := h.redactTrustSignal(signal)
+		h.emit(TelemetryEvent{
+			EventType: "trust_signal_refused", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+			Provenance: redacted.Provenance,
+			Payload: map[string]any{
+				"scope": scope, "kind": redacted.Kind, "value": redacted.Value, "ref": redacted.Ref,
+				"reason": h.redactString(err.Error()),
+			},
+		})
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "trust_signal", err.Error(), engine.WithCause(err))
+	}
+	redacted := h.redactTrustSignal(signal)
+	payload := map[string]any{
+		"kind": redacted.Kind, "value": redacted.Value, "ref": redacted.Ref, "reason": redacted.Reason,
+	}
+	if scope != "" {
+		payload["scope"] = scope
 	}
 	h.emit(TelemetryEvent{
 		EventType: "trust_signal", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
-		Provenance: signal.Provenance,
-		Payload: map[string]any{
-			"kind": signal.Kind, "value": signal.Value, "ref": signal.Ref, "reason": signal.Reason,
-		},
+		Provenance: redacted.Provenance, Payload: payload,
 	})
+	if reanchored {
+		h.emit(TelemetryEvent{
+			EventType: "trust_signal_reanchored", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+			Provenance: redacted.Provenance,
+			Payload: map[string]any{
+				"scope": scope, "kind": redacted.Kind, "value": redacted.Value, "ref": redacted.Ref,
+				"reason": "in-window signal re-anchored a future-wedged trust ordering axis",
+			},
+		})
+	}
 	return nil
 }
 
-// TrustEvidence returns host-level external trust evidence and whether any
-// external signal has been applied.
+func (h *Host) redactTrustSignal(signal TrustSignal) TrustSignal {
+	signal.Value = h.redactString(signal.Value)
+	signal.Ref = h.redactString(signal.Ref)
+	signal.Reason = h.redactString(signal.Reason)
+	signal.Provenance = h.redactProvenance(signal.Provenance)
+	return signal
+}
+
+func (h *Host) trustBoundaryForScope(scope string) (*security.TrustBoundary, error) {
+	if scope == "" {
+		return h.trust, nil
+	}
+	h.trustMu.Lock()
+	defer h.trustMu.Unlock()
+	if h.scopedTrust == nil {
+		h.scopedTrust = make(map[string]*security.TrustBoundary)
+	}
+	boundary, ok := h.scopedTrust[scope]
+	if !ok {
+		boundary = security.NewTrustBoundary(security.TrustEvidence{})
+		h.scopedTrust[scope] = boundary
+	}
+	return boundary, nil
+}
+
+// TrustEvidence returns host-wide external trust evidence and whether any
+// host-wide signal has been applied.
 func (h *Host) TrustEvidence() (TrustEvidence, bool) { return h.trust.Evidence() }
+
+// TrustEvidenceForScope returns merged host-wide + scope-specific trust
+// evidence. Scope-specific signals isolate one agent/binding on a shared host;
+// host-wide signals remain explicitly global.
+func (h *Host) TrustEvidenceForScope(scope string) (TrustEvidence, bool) {
+	hostEvidence, hostApplied := h.trust.Evidence()
+	if strings.TrimSpace(scope) == "" {
+		return hostEvidence, hostApplied
+	}
+	h.trustMu.RLock()
+	boundary := h.scopedTrust[scope]
+	h.trustMu.RUnlock()
+	if boundary == nil {
+		return hostEvidence, hostApplied
+	}
+	scopedEvidence, scopedApplied := boundary.Evidence()
+	if !scopedApplied {
+		return hostEvidence, hostApplied
+	}
+	merged := hostEvidence
+	if scopedEvidence.EvidenceID != "" {
+		merged.EvidenceID = scopedEvidence.EvidenceID
+	}
+	if scopedEvidence.IdentityRef != "" {
+		merged.IdentityRef = scopedEvidence.IdentityRef
+	}
+	if scopedEvidence.CredentialStatus != "" {
+		merged.CredentialStatus = scopedEvidence.CredentialStatus
+		if scopedEvidence.RevocationRef != nil {
+			merged.RevocationRef = new(*scopedEvidence.RevocationRef)
+		} else if merged.CredentialStatus != "revoked" {
+			merged.RevocationRef = nil
+		}
+	}
+	merged.Quarantined = hostEvidence.Quarantined || scopedEvidence.Quarantined
+	if scopedEvidence.AttestationRef != nil {
+		merged.AttestationRef = new(*scopedEvidence.AttestationRef)
+	}
+	if scopedEvidence.Provenance != (engine.Provenance{}) {
+		merged.Provenance = scopedEvidence.Provenance
+	}
+	if scopedEvidence.UpdatedAt.After(merged.UpdatedAt) {
+		merged.UpdatedAt = scopedEvidence.UpdatedAt
+	}
+	return merged, true
+}
 
 // GuaranteeMetadata publishes machine-readable runtime/model guarantee metadata.
 func (h *Host) GuaranteeMetadata(modelID engine.ModelID) (GuaranteeMetadata, error) {
@@ -202,7 +319,7 @@ func (h *Host) EgressAllowed(ref SessionRef) bool {
 		}
 		return false
 	}
-	if !h.ScopeEgressAllowed(ref.Scope) {
+	if ref.Scope != "" && !h.ScopeEgressAllowed(ref.Scope) {
 		return false
 	}
 	if session, ok := h.existingSessionByKey(sessionKey{scope: ref.Scope, id: ref.SessionID}); ok {
@@ -283,6 +400,7 @@ func (h *Host) IsolationReport() IsolationReport {
 	slices.Sort(report.ContainedScopes)
 	report.BlastRadius = len(report.ContainedSessions)
 	report.DroppedTelemetryEvents = h.telemetryDropped.Load()
+	report.EvictedTelemetryEvents = h.telemetry.Evicted()
 	return report
 }
 
@@ -473,15 +591,45 @@ func (h *Host) redactGenerateRequest(request engine.GenerateRequest) (engine.Gen
 		clamps = appendUnique(clamps, "provenance")
 	}
 	request.Provenance = redactedProvenance
+	if messagesHaveOpaqueNonText(request.Context) || inputHasOpaqueNonText(request.Input) {
+		clamps = appendUnique(clamps, "non_text_data_not_redacted")
+	}
 	return request, clamps
+}
+
+func inputHasOpaqueNonText(input engine.Input) bool {
+	for _, part := range input.Parts {
+		if part.Modality != engine.ModalityText && len(part.Data) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func messagesHaveOpaqueNonText(messages []engine.Message) bool {
+	for _, message := range messages {
+		for _, part := range message.Parts {
+			if part.Modality != engine.ModalityText && len(part.Data) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (h *Host) redactTokenizeInput(input engine.Input) (engine.Input, []string) {
 	redacted := h.redactInput(input)
-	if inputEqual(input, redacted) {
+	clamps := make([]string, 0, 2)
+	if !inputEqual(input, redacted) {
+		clamps = append(clamps, "input")
+	}
+	if inputHasOpaqueNonText(input) {
+		clamps = appendUnique(clamps, "non_text_data_not_redacted")
+	}
+	if len(clamps) == 0 {
 		return redacted, nil
 	}
-	return redacted, []string{"input"}
+	return redacted, clamps
 }
 
 func (h *Host) redactTemplateMessages(messages []engine.Message) ([]engine.Message, []string) {
@@ -493,10 +641,17 @@ func (h *Host) redactTemplateMessages(messages []engine.Message) ([]engine.Messa
 			changed = true
 		}
 	}
-	if !changed {
+	clamps := make([]string, 0, 2)
+	if changed {
+		clamps = append(clamps, "context")
+	}
+	if messagesHaveOpaqueNonText(messages) {
+		clamps = appendUnique(clamps, "non_text_data_not_redacted")
+	}
+	if len(clamps) == 0 {
 		return redacted, nil
 	}
-	return redacted, []string{"context"}
+	return redacted, clamps
 }
 
 func redactionDegradation(clamps []string) engine.DegradationRecord {
@@ -832,22 +987,43 @@ func (s *Session) applyControl(ctx context.Context, message ControlMessage, mode
 	message.Provenance = s.host.redactProvenance(message.Provenance)
 	reason, _ := message.Payload["reason"].(string)
 	switch message.Kind {
-	case ControlKindFallback:
+	case ControlKindFallback, ControlKindAbort:
+		hook := "fallback"
+		if message.Kind == ControlKindAbort {
+			hook = "abort"
+		}
 		if reason == "" {
-			reason = "fallback control request"
+			reason = hook + " control request"
 		}
-		if err := s.Fallback(ctx, reason, message.Provenance); err != nil {
-			return ControlResult{Outcome: ControlOutcomeRefused, Hook: "fallback", Reason: err.Error()}, err
+		var actionErr error
+		if message.Kind == ControlKindFallback {
+			actionErr = s.Fallback(ctx, reason, message.Provenance)
+		} else {
+			actionErr = s.Abort(ctx, reason, message.Provenance)
 		}
-		return ControlResult{Outcome: ControlOutcomeApplied, Hook: "fallback"}, nil
-	case ControlKindAbort:
-		if reason == "" {
-			reason = "abort control request"
+		applied := false
+		if message.Kind == ControlKindFallback {
+			applied = s.containment.State() == containment.StateFallback
+		} else {
+			applied = s.containment.State() == containment.StateStopped
 		}
-		if err := s.Abort(ctx, reason, message.Provenance); err != nil {
-			return ControlResult{Outcome: ControlOutcomeRefused, Hook: "abort", Reason: err.Error()}, err
+		if actionErr != nil && !applied {
+			return ControlResult{Outcome: ControlOutcomeRefused, Hook: hook, Reason: actionErr.Error()}, actionErr
 		}
-		return ControlResult{Outcome: ControlOutcomeApplied, Hook: "abort"}, nil
+		result := ControlResult{Outcome: ControlOutcomeApplied, Hook: hook}
+		if actionErr != nil {
+			result.Reason = s.host.redactString(actionErr.Error())
+		}
+		event := s.control.RecordExternalAction(message.Kind, hook, reason, message.Provenance, result.Outcome)
+		s.emitSessionTelemetry(TelemetryEvent{
+			EventType: "control_event", Severity: "info", Visibility: TelemetryVisibilityEvaluator,
+			Provenance: event.Provenance,
+			Payload: map[string]any{
+				"kind": string(event.Kind), "outcome": string(event.Outcome), "hook": event.Hook,
+				"reason": event.Reason, "sequence": event.Sequence,
+			},
+		})
+		return result, actionErr
 	}
 	if err := s.ensureOperational(ctx, "apply_control"); err != nil {
 		return ControlResult{Outcome: ControlOutcomeRefused, Reason: err.Error()}, err
@@ -1023,51 +1199,91 @@ func (s *Session) QuarantineSession(ctx context.Context, reason string, provenan
 
 // Recover explicitly returns a contained/stopped/fallback/quarantined session
 // to active state. External policy decides when recovery is requested; the
-// runtime fails closed while local data quarantine or external trust
-// quarantine/revocation evidence remains active (wipe/clear those first).
+// runtime fails closed while its scope is latched, local data quarantine or
+// external trust quarantine/revocation evidence remains active.
 func (s *Session) Recover(ctx context.Context, reason string, provenance engine.Provenance) error {
+	return s.recover(ctx, reason, provenance, false)
+}
+
+func (s *Session) recover(ctx context.Context, reason string, provenance engine.Provenance, forScope bool) error {
 	if err := s.check(ctx, "containment_recover"); err != nil {
 		return err
+	}
+	if !forScope {
+		if _, contained := s.host.scopeContained(s.ref.Scope); contained {
+			return engine.NewError(engine.ErrUnavailable, engine.CodeContained, "containment_recover",
+				"cannot recover a session while its agent scope is contained; release the scope first")
+		}
 	}
 	if s.context.IsQuarantined() || s.memory.IsQuarantined() || s.host.kvStore.IsQuarantined(s.kvKey()) {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "containment_recover",
 			"cannot recover while local data quarantine is active; wipe first")
 	}
-	if evidence, _ := s.host.TrustEvidence(); evidence.Quarantined || evidence.CredentialStatus == "revoked" {
-		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "containment_recover",
-			"cannot recover while external trust evidence is quarantined or revoked")
+	if err := s.host.trustReleaseBlocked("containment_recover", s.ref.Scope); err != nil {
+		return err
 	}
 	return s.applyContainment(ctx, ContainmentActionRecover, reason, provenance, nil)
 }
 
 // Release clears reversible containment/stop/fallback state while preserving
-// context/memory/KV state. It fails closed while local data quarantine or
-// external trust quarantine/revocation is active; destructive removal requires
-// Wipe, and explicit local data-quarantine release uses ReleaseQuarantine.
+// context/memory/KV state. It fails closed while its agent scope latch, local
+// data quarantine, or external trust quarantine/revocation is active.
 func (s *Session) Release(ctx context.Context, reason string, provenance engine.Provenance) error {
+	return s.release(ctx, reason, provenance, false)
+}
+
+func (s *Session) release(ctx context.Context, reason string, provenance engine.Provenance, forScope bool) error {
 	if err := s.check(ctx, "containment_release"); err != nil {
 		return err
+	}
+	if !forScope {
+		if _, contained := s.host.scopeContained(s.ref.Scope); contained {
+			return engine.NewError(engine.ErrUnavailable, engine.CodeContained, "containment_release",
+				"cannot release a session while its agent scope is contained; release the scope first")
+		}
 	}
 	if s.context.IsQuarantined() || s.memory.IsQuarantined() || s.host.kvStore.IsQuarantined(s.kvKey()) {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "containment_release",
 			"cannot release while local data quarantine is active; use ReleaseQuarantine to preserve data or Wipe to discard")
 	}
-	if err := s.host.trustReleaseBlocked(); err != nil {
+	if err := s.host.trustReleaseBlocked("containment_release", s.ref.Scope); err != nil {
 		return err
 	}
 	return s.applyContainment(ctx, ContainmentActionRelease, reason, provenance, map[string]any{"data_quarantine_released": false})
 }
 
 // ReleaseQuarantine explicitly clears local data quarantine markers for this
-// session while preserving context/memory/KV entries, then releases reversible
-// containment. External trust guards remain fail-closed; this is distinct from
-// destructive Wipe.
+// session while preserving context/memory/KV entries (and preserving pre-
+// existing external taint), then releases reversible containment. External
+// trust guards remain fail-closed; this is distinct from destructive Wipe.
 func (s *Session) ReleaseQuarantine(ctx context.Context, reason string, provenance engine.Provenance) error {
+	return s.releaseQuarantine(ctx, reason, provenance, false)
+}
+
+func (s *Session) releaseQuarantine(ctx context.Context, reason string, provenance engine.Provenance, forScope bool) error {
 	if err := s.check(ctx, "containment_release_quarantine"); err != nil {
 		return err
 	}
-	if err := s.host.trustReleaseBlocked(); err != nil {
+	if !forScope {
+		if _, contained := s.host.scopeContained(s.ref.Scope); contained {
+			return engine.NewError(engine.ErrUnavailable, engine.CodeContained, "containment_release_quarantine",
+				"cannot release session quarantine while its agent scope is contained; release the scope first")
+		}
+	}
+	reason = strings.TrimSpace(s.host.redactString(reason))
+	if reason == "" {
+		return invalid("containment_release_quarantine", "reason", "must not be empty")
+	}
+	provenance = s.host.redactProvenance(provenance)
+	if err := s.host.trustReleaseBlocked("containment_release_quarantine", s.ref.Scope); err != nil {
 		return err
+	}
+	// Record containment release intent/audit before clearing data quarantine so
+	// an invalid/refused transition cannot silently clear data first.
+	event, err := s.containment.Apply(ContainmentActionRelease, s.ref.SessionID, reason, provenance,
+		s.host.RedactMap(map[string]any{"data_quarantine_released": true}))
+	if err != nil {
+		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "containment_release_quarantine", err.Error(), engine.WithCause(err))
 	}
 	s.mu.Lock()
 	s.context.Release()
@@ -1077,7 +1293,15 @@ func (s *Session) ReleaseQuarantine(ctx context.Context, reason string, provenan
 	if kvErr != nil {
 		return mapKVError("containment_release_quarantine", kvErr)
 	}
-	return s.applyContainment(ctx, ContainmentActionRelease, reason, provenance, map[string]any{"data_quarantine_released": true})
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "containment_event", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+		Provenance: provenance,
+		Payload: map[string]any{
+			"action": string(ContainmentActionRelease), "state": string(event.State), "incident_id": event.IncidentID,
+			"reason": event.Reason, "data_quarantine_released": true,
+		},
+	})
+	return nil
 }
 
 // CancelActive cancels in-flight generation/stream work without changing
@@ -1149,13 +1373,35 @@ func (s *Session) RecordFailureSignal(ctx context.Context, signal FailureSignal)
 	return nil
 }
 
-// ContainmentState returns the session containment state.
-func (s *Session) ContainmentState() ContainmentState { return s.containment.State() }
+// ContainmentState returns the effective session containment state, including
+// an active agent-scope containment latch.
+func (s *Session) ContainmentState() ContainmentState {
+	state, _ := s.containmentStatus()
+	return state
+}
 
-// EgressAllowed reports whether outbound egress is allowed for this session.
-func (s *Session) EgressAllowed() bool { return s.containment.EgressAllowed() }
+// EgressAllowed reports whether outbound egress is allowed for this session and
+// its agent scope. A contained scope blocks egress even if the session itself is
+// active.
+func (s *Session) EgressAllowed() bool {
+	if s.ref.Scope != "" && !s.host.ScopeEgressAllowed(s.ref.Scope) {
+		return false
+	}
+	return s.containment.EgressAllowed()
+}
 
-func (s *Session) containmentStatus() (ContainmentState, bool) { return s.containment.Status() }
+func (s *Session) containmentStatus() (ContainmentState, bool) {
+	state, egress := s.containment.Status()
+	if s.ref.Scope != "" {
+		if _, contained := s.host.scopeContained(s.ref.Scope); contained {
+			if state == containment.StateActive {
+				return ContainmentStateContained, false
+			}
+			return state, false
+		}
+	}
+	return state, egress
+}
 
 // Timeline returns the containment incident/recovery timeline with secrets
 // redacted.

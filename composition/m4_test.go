@@ -166,10 +166,10 @@ func TestCompositionTrustModeAuthorityAndSimulationBoundaries(t *testing.T) {
 	}
 
 	// Explicit mode visibility: shadow mode refuses effectful command.
-	if err := bundle.Host.ApplyTrustSignal(runtime.TrustSignal{Kind: runtime.TrustSignalQuarantine, Value: "false"}); err != nil {
+	if err := bundle.Host.ApplyTrustSignal(runtime.TrustSignal{Kind: runtime.TrustSignalQuarantine, Value: "false", Ref: "quarantine://clear"}); err != nil {
 		t.Fatalf("ApplyTrustSignal(clear quarantine) = %v", err)
 	}
-	if err := bundle.Host.ApplyTrustSignal(runtime.TrustSignal{Kind: runtime.TrustSignalCredentialStatus, Value: contract.CredentialStatusValid}); err != nil {
+	if err := bundle.Host.ApplyTrustSignal(runtime.TrustSignal{Kind: runtime.TrustSignalCredentialStatus, Value: contract.CredentialStatusValid, Ref: "credential://valid"}); err != nil {
 		t.Fatalf("ApplyTrustSignal(valid) = %v", err)
 	}
 	if _, err := bundle.Endpoint.TransitionMode(t.Context(), contract.ModeTransition{

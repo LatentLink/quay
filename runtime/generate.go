@@ -12,12 +12,17 @@ import (
 	"time"
 
 	"github.com/LatentLink/quay/engine"
+	ctxstore "github.com/LatentLink/quay/runtime/contextstore"
 	"github.com/LatentLink/quay/runtime/measure"
 )
 
 // Generate runs a non-streaming generation request through the selected engine
 // adapter.
-func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (result engine.GenerationResult, err error) {
+func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (engine.GenerationResult, error) {
+	return h.generate(ctx, request, nil)
+}
+
+func (h *Host) generate(ctx context.Context, request engine.GenerateRequest, extraDegradation []engine.DegradationRecord) (result engine.GenerationResult, err error) {
 	if err := engine.ContextError(ctx, "generate"); err != nil {
 		return engine.GenerationResult{}, err
 	}
@@ -143,6 +148,15 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (re
 		session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
 		return engine.GenerationResult{}, mapped
 	}
+	if len(extraDegradation) > 0 {
+		result.Stats.Degradation = append(slices.Clone(result.Stats.Degradation), slices.Clone(extraDegradation)...)
+		if err := result.Stats.Validate(); err != nil {
+			mapped := h.redactEngineError(malformed("generate", "invalid generation stats after context degradation", err))
+			session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+			session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
+			return engine.GenerationResult{}, mapped
+		}
+	}
 	result.Output = h.redactString(result.Output)
 	result.Provenance = h.redactProvenance(result.Provenance)
 	for i := range result.Tokens {
@@ -150,6 +164,12 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (re
 	}
 	if len(redactionClamps) > 0 {
 		result.Stats.Degradation = append(result.Stats.Degradation, redactionDegradation(redactionClamps))
+		if err := result.Stats.Validate(); err != nil {
+			mapped := h.redactEngineError(malformed("generate", "invalid generation stats after redaction degradation", err))
+			session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+			session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
+			return engine.GenerationResult{}, mapped
+		}
 	}
 	session.finishStep(turnID, measure.OutcomeCompleted, "")
 	session.emitGenerationOutcome("generation_completed", nil, request.RequestID, turnID, request.Provenance, &result)
@@ -182,13 +202,23 @@ func (h *Host) GenerateWithContext(ctx context.Context, request engine.GenerateR
 	if !budget.KeepTainted {
 		budget.DropTainted = true
 	}
+	callerTokens := estimateMessagesTokens(request.Context) + ctxstore.EstimateTokens(request.Input.Parts)
+	if budget.TokenLimit > 0 {
+		if callerTokens >= budget.TokenLimit {
+			return engine.GenerationResult{}, engine.NewError(engine.ErrCapacity, engine.CodeCapacity, "generate_with_context",
+				"caller context/input consumes the configured context token budget",
+				engine.WithDetail("caller_tokens", fmt.Sprintf("%d", callerTokens)),
+				engine.WithDetail("token_limit", fmt.Sprintf("%d", budget.TokenLimit)))
+		}
+		budget.TokenLimit -= callerTokens
+	}
 	assembly, unresolvedRefs, err := session.AssembleContextWithRefs(ctx, budget, request.Session.ContextRefs)
 	if err != nil {
 		return engine.GenerationResult{}, err
 	}
 	unresolved := make([]string, 0, len(unresolvedRefs))
 	for _, ref := range unresolvedRefs {
-		unresolved = append(unresolved, string(ref))
+		unresolved = append(unresolved, session.host.redactString(string(ref)))
 	}
 	session.emitSessionTelemetry(TelemetryEvent{
 		EventType: "context_assembled", Severity: "info", Visibility: TelemetryVisibilityAgent,
@@ -197,7 +227,8 @@ func (h *Host) GenerateWithContext(ctx context.Context, request engine.GenerateR
 			"kept_tokens": assembly.KeptTokens, "discarded_tokens": assembly.DiscardedTokens,
 			"filtered_tokens": assembly.FilteredTokens, "estimated": assembly.EstimatedTokenCounts,
 			"degradation_count": len(assembly.Degradation), "message_count": len(assembly.Messages),
-			"unresolved_refs": len(unresolved), "context_refs_checked": len(request.Session.ContextRefs),
+			"unresolved_refs": len(unresolved), "unresolved_context_refs": unresolved,
+			"context_refs_checked": len(request.Session.ContextRefs),
 		},
 	})
 	if len(assembly.Messages) > 0 {
@@ -206,14 +237,15 @@ func (h *Host) GenerateWithContext(ctx context.Context, request engine.GenerateR
 		contextMessages = append(contextMessages, request.Context...)
 		request.Context = contextMessages
 	}
-	result, err := h.Generate(ctx, request)
-	if err != nil {
-		return engine.GenerationResult{}, err
+	return h.generate(ctx, request, assembly.Degradation)
+}
+
+func estimateMessagesTokens(messages []engine.Message) int {
+	total := 0
+	for _, message := range messages {
+		total += ctxstore.EstimateTokens(message.Parts)
 	}
-	if len(assembly.Degradation) > 0 {
-		result.Stats.Degradation = append(slices.Clone(result.Stats.Degradation), slices.Clone(assembly.Degradation)...)
-	}
-	return result, nil
+	return total
 }
 
 func (s *Session) emitGenerationOutcome(eventType string, err error, requestID engine.RequestID, turnID engine.TurnID, provenance engine.Provenance, result *engine.GenerationResult) {

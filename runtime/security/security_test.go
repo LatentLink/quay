@@ -68,7 +68,7 @@ func TestTrustBoundaryExternalSignals(t *testing.T) {
 		t.Fatalf("ApplyExternalSignal(quarantine) = %v", err)
 	}
 	if err := boundary.ApplyExternalSignal(security.TrustSignal{
-		Kind: security.TrustSignalCredentialStatus, Value: "valid", ObservedAt: now,
+		Kind: security.TrustSignalCredentialStatus, Value: "valid", ObservedAt: now, Provenance: engine.Provenance{Source: "external"},
 	}); err != nil {
 		t.Fatalf("ApplyExternalSignal(credential) = %v", err)
 	}
@@ -130,7 +130,7 @@ func TestRedactionKeyVariantsByteSlicesAndTrustRejection(t *testing.T) {
 		t.Fatalf("ApplyExternalSignal(quarantine) = %v", err)
 	}
 	if err := boundary.ApplyExternalSignal(security.TrustSignal{
-		Kind: security.TrustSignalQuarantine, Value: "false", ObservedAt: now.Add(time.Minute),
+		Kind: security.TrustSignalQuarantine, Value: "false", ObservedAt: now.Add(time.Minute), Provenance: engine.Provenance{Source: "external"},
 	}); err != nil {
 		t.Fatalf("ApplyExternalSignal(clear) = %v", err)
 	}

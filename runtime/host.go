@@ -51,10 +51,14 @@ type Host struct {
 	redactor         *security.Redactor
 	secrets          *security.SecretBoundary
 	telemetry        *telemetry.Hub
+	trustMu          sync.RWMutex
 	trust            *security.TrustBoundary
+	scopedTrust      map[string]*security.TrustBoundary
 	telemetryDropped atomic.Uint64
 	controlCapMu     sync.RWMutex
 	steeringCache    map[string]bool
+	autoRecoveryMu   sync.Mutex
+	autoRecoveryLast map[engine.ModelID]time.Time
 	closed           bool
 	models           map[engine.ModelID]*modelEntry
 	handles          map[engine.ModelHandle]engine.ModelID
@@ -75,6 +79,7 @@ func NewHost(opts ...Option) (*Host, error) {
 		sessions:         make(map[sessionKey]*Session),
 		scopeContainment: make(map[string]scopeContainment),
 		steeringCache:    make(map[string]bool),
+		autoRecoveryLast: make(map[engine.ModelID]time.Time),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -96,11 +101,13 @@ func NewHost(opts ...Option) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.SetMaxBytes(h.config.KVCheckpointMaxBytes)
 	h.kvStore = store
 	h.secrets = security.NewSecretBoundary()
 	h.redactor = h.secrets.Redactor()
 	h.telemetry = telemetry.NewHub(now, h.timebase.ID, h.config.TelemetryRetention, h.redactor)
 	h.trust = security.NewTrustBoundary(security.TrustEvidence{})
+	h.scopedTrust = make(map[string]*security.TrustBoundary)
 	sched, err := scheduler.New(scheduler.Config{
 		MaxConcurrent:           effective.MaxConcurrentRequests,
 		MaxQueued:               effective.MaxQueuedRequests,
@@ -207,6 +214,21 @@ func (h *Host) ModelIDForHandle(handle engine.ModelHandle) (engine.ModelID, bool
 	}
 	id, ok := h.handles[handle]
 	return id, ok
+}
+
+// LoadedHandle returns the currently loaded handle for a registered model, if
+// any. It lets shared-host composition roots reuse an existing model load.
+func (h *Host) LoadedHandle(id engine.ModelID) (engine.ModelHandle, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.closed {
+		return "", false
+	}
+	entry, ok := h.models[id]
+	if !ok || entry.handle == "" {
+		return "", false
+	}
+	return entry.handle, true
 }
 
 // EffectiveConfig returns the normalized configuration recorded by this host.

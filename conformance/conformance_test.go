@@ -374,7 +374,25 @@ func TestRunEngineSuiteDetectsUnprovenCacheReceipt(t *testing.T) {
 		deep:   base,
 		genFn: func(_ engine.GenerateRequest, result engine.GenerationResult, err error) (engine.GenerationResult, error) {
 			if err == nil && result.Stats.Cache.PromptCacheScope == engine.CacheScopeSession {
-				result.Stats.Cache.PromptCachePartition = "fabricated-shared-partition"
+				result.Stats.Cache.PromptCacheEnforced = false
+				result.Stats.Cache.PromptCachePartition = ""
+				result.Stats.Cache.PromptCacheReason = "claimed but unproven"
+			}
+			return result, err
+		},
+	}
+	report := conformance.RunEngineSuite(t.Context(), adapter, base.Descriptor())
+	requireFailedCheck(t, report, "generation.prompt_cache_isolation")
+}
+
+func TestRunEngineSuiteDetectsScopeOnlyCachePartition(t *testing.T) {
+	base := newMock(engine.ProfileOpenDeep)
+	adapter := &faultAdapter{
+		Engine: base,
+		deep:   base,
+		genFn: func(request engine.GenerateRequest, result engine.GenerationResult, err error) (engine.GenerationResult, error) {
+			if err == nil && result.Stats.Cache.PromptCacheScope == engine.CacheScopeSession {
+				result.Stats.Cache.PromptCachePartition = "scope-only:" + request.Session.MemoryScope
 			}
 			return result, err
 		},

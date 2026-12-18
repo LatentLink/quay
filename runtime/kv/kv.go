@@ -33,6 +33,8 @@ var (
 	ErrQuarantined = errors.New("kv: session KV state is quarantined")
 	// ErrHandleMismatch reports a KV handle owned by another session or unknown.
 	ErrHandleMismatch = errors.New("kv: KV handle is not owned by this session")
+	// ErrCheckpointTooLarge reports a single checkpoint exceeding the byte cap.
+	ErrCheckpointTooLarge = errors.New("kv: checkpoint exceeds configured byte limit")
 )
 
 // Checkpoint is one opaque session-local KV snapshot.
@@ -67,6 +69,7 @@ type Store struct {
 	now            func() time.Time
 	dir            string
 	retention      int
+	maxBytes       int
 	handles        map[engine.SessionID]map[engine.KVHandle]struct{}
 	nextHandle     map[engine.SessionID]uint64
 	checkpoints    map[engine.SessionID][]Checkpoint
@@ -105,6 +108,14 @@ func NewStore(dir string, retention int, now func() time.Time) (*Store, error) {
 		}
 	}
 	return store, nil
+}
+
+// SetMaxBytes sets the per-session retained checkpoint byte cap (zero means no
+// byte cap beyond retention count). It is configurable local policy.
+func (s *Store) SetMaxBytes(maxBytes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxBytes = maxBytes
 }
 
 func (s *Store) loadLocked() error {
@@ -238,6 +249,9 @@ func (s *Store) SaveCheckpoint(sessionID engine.SessionID, data []byte) (Checkpo
 	if s.quarantined[sessionID] {
 		return Checkpoint{}, ErrQuarantined
 	}
+	if s.maxBytes > 0 && len(data) > s.maxBytes {
+		return Checkpoint{}, ErrCheckpointTooLarge
+	}
 	next := s.nextCheckpoint[sessionID] + 1
 	id := fmt.Sprintf("cp-%d", next)
 	checkpoint := Checkpoint{ID: id, Data: slices.Clone(data), CreatedAt: s.now()}
@@ -253,6 +267,15 @@ func (s *Store) SaveCheckpoint(sessionID engine.SessionID, data []byte) (Checkpo
 			return Checkpoint{}, err
 		}
 		s.checkpoints[sessionID] = s.checkpoints[sessionID][1:]
+	}
+	if s.maxBytes > 0 {
+		for checkpointBytes(s.checkpoints[sessionID]) > s.maxBytes && len(s.checkpoints[sessionID]) > 1 {
+			oldest := s.checkpoints[sessionID][0]
+			if err := s.removeFileLocked(sessionID, oldest.ID); err != nil {
+				return Checkpoint{}, err
+			}
+			s.checkpoints[sessionID] = s.checkpoints[sessionID][1:]
+		}
 	}
 	return cloneCheckpoint(checkpoint), nil
 }
@@ -438,6 +461,14 @@ func (s *Store) Restore(sessionID engine.SessionID, snapshot SessionSnapshot) er
 		delete(s.quarantined, sessionID)
 	}
 	return nil
+}
+
+func checkpointBytes(checkpoints []Checkpoint) int {
+	total := 0
+	for _, checkpoint := range checkpoints {
+		total += len(checkpoint.Data)
+	}
+	return total
 }
 
 func (s *Store) writeFileLocked(sessionID engine.SessionID, checkpoint Checkpoint) error {

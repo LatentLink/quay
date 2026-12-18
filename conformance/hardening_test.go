@@ -386,3 +386,121 @@ func TestConformanceSecurityVisibilityAndVersionNegatives(t *testing.T) {
 		t.Fatal("contained session still allows egress")
 	}
 }
+
+func TestConformanceAgentViewVisibilityAndControlNegatives(t *testing.T) {
+	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(conformanceNow), mock.WithEnvironment("conformance-test"))
+	host, err := runtime.NewHost(runtime.WithConfig(runtime.DefaultConfig()), runtime.WithClock(conformanceNow))
+	if err != nil {
+		t.Fatalf("NewHost() = %v", err)
+	}
+	t.Cleanup(func() { _ = host.Shutdown(context.Background()) })
+	if err := host.RegisterModel(t.Context(), adapter, adapter.Descriptor()); err != nil {
+		t.Fatalf("RegisterModel() = %v", err)
+	}
+	loaded, err := host.LoadModel(t.Context(), adapter.Descriptor().ID)
+	if err != nil {
+		t.Fatalf("LoadModel() = %v", err)
+	}
+	if err := host.WarmUpModel(t.Context(), loaded.Handle); err != nil {
+		t.Fatalf("WarmUpModel() = %v", err)
+	}
+	ref := runtime.SessionRef{SessionID: "visibility-session", Scope: "visibility-scope"}
+	session, err := host.OpenSession(t.Context(), ref)
+	if err != nil {
+		t.Fatalf("OpenSession() = %v", err)
+	}
+	if _, err := session.PutArtifact(t.Context(), runtime.MemoryArtifact{
+		Key: "evaluator-artifact", Kind: runtime.MemoryKindObservation, Value: []byte("ground truth"),
+		Provenance: engine.Provenance{Source: "evaluator"}, Visibility: runtime.MemoryVisibilityEvaluator,
+	}); err != nil {
+		t.Fatalf("PutArtifact(evaluator) = %v", err)
+	}
+	if _, err := session.PutArtifact(t.Context(), runtime.MemoryArtifact{
+		Key: "agent-artifact", Kind: runtime.MemoryKindMemory, Value: []byte("ok"),
+		Provenance: engine.Provenance{Source: "agent"}, Visibility: runtime.MemoryVisibilityAgent,
+	}); err != nil {
+		t.Fatalf("PutArtifact(agent) = %v", err)
+	}
+	if err := session.AppendContext(t.Context(), runtime.ContextEntry{
+		Key: "evaluator-context", Role: "system", Visibility: "evaluator",
+		Parts:      []engine.InputPart{{Modality: engine.ModalityText, Text: "ground truth context"}},
+		Provenance: engine.Provenance{Source: "evaluator"}, ObservedAt: conformanceClock,
+	}); err != nil {
+		t.Fatalf("AppendContext(evaluator) = %v", err)
+	}
+	if err := session.AppendContext(t.Context(), runtime.ContextEntry{
+		Key: "agent-context", Role: "user",
+		Parts:      []engine.InputPart{{Modality: engine.ModalityText, Text: "agent context"}},
+		Provenance: engine.Provenance{Source: "agent"}, ObservedAt: conformanceClock,
+	}); err != nil {
+		t.Fatalf("AppendContext(agent) = %v", err)
+	}
+	agent, err := host.OpenAgentSession(t.Context(), ref)
+	if err != nil {
+		t.Fatalf("OpenAgentSession() = %v", err)
+	}
+	if _, err := agent.GetAgentArtifact(t.Context(), "evaluator-artifact"); !engine.HasCode(err, engine.CodeNotFound) {
+		t.Fatalf("AgentSession.GetAgentArtifact(evaluator) = %v, want not found", err)
+	}
+	artifacts, err := agent.ListAgentArtifacts(t.Context())
+	if err != nil || len(artifacts) != 1 || artifacts[0].Key != "agent-artifact" {
+		t.Fatalf("AgentSession.ListAgentArtifacts() = %+v, %v", artifacts, err)
+	}
+	if err := agent.InvalidateArtifact(t.Context(), "evaluator-artifact"); !engine.HasCode(err, engine.CodeNotFound) {
+		t.Fatalf("AgentSession.InvalidateArtifact(evaluator) = %v, want not found", err)
+	}
+	if err := agent.ResolveArtifactConflict(t.Context(), "evaluator-artifact", "attempt", engine.Provenance{Source: "agent"}); !engine.HasCode(err, engine.CodeNotFound) {
+		t.Fatalf("AgentSession.ResolveArtifactConflict(evaluator) = %v, want not found", err)
+	}
+	if _, err := agent.PutArtifact(t.Context(), runtime.MemoryArtifact{
+		Key: "blocked", Kind: runtime.MemoryKindObservation, Value: []byte("x"),
+		Provenance: engine.Provenance{Source: "agent"}, Visibility: runtime.MemoryVisibilityEvaluator,
+	}); !engine.HasCode(err, engine.CodeInvalidRequest) {
+		t.Fatalf("AgentSession.PutArtifact(evaluator) = %v, want invalid request", err)
+	}
+	if err := agent.AppendContext(t.Context(), runtime.ContextEntry{
+		Role: "system", Visibility: "evaluator", Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "x"}},
+		Provenance: engine.Provenance{Source: "agent"}, ObservedAt: conformanceClock,
+	}); !engine.HasCode(err, engine.CodeInvalidRequest) {
+		t.Fatalf("AgentSession.AppendContext(evaluator) = %v, want invalid request", err)
+	}
+	agent.ClearContext()
+	entries := session.ContextEntries()
+	if len(entries) != 1 || entries[0].Visibility != "evaluator" || entries[0].Key != "evaluator-context" {
+		t.Fatalf("AgentSession.ClearContext did not preserve evaluator context: %+v", entries)
+	}
+	// Agent view cannot generate against a different session/scope.
+	request := engine.GenerateRequest{
+		RequestID: "wrong-session", ModelHandle: loaded.Handle,
+		Session: engine.SessionContext{SessionID: "other-session", MemoryScope: ref.Scope},
+		Input:   engine.Input{Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "hello"}}},
+	}
+	if _, err := agent.GenerateWithContext(t.Context(), request, runtime.ContextBudget{}); !engine.HasCode(err, engine.CodeInvalidRequest) {
+		t.Fatalf("AgentSession.GenerateWithContext(other session) = %v, want invalid request", err)
+	}
+	// Control outcomes are honest: intervention is unsupported, fallback/abort
+	// have real effects and append control audit events.
+	result, err := session.ApplyControl(t.Context(), runtime.ControlMessage{
+		ID: "intervention", Kind: runtime.ControlKindIntervention,
+		Payload: map[string]any{"reason": "steer", "hook": "steering"}, Provenance: engine.Provenance{Source: "controller"},
+	})
+	if err != nil || result.Outcome != runtime.ControlOutcomeUnsupported {
+		t.Fatalf("intervention outcome = %+v, %v; want unsupported", result, err)
+	}
+	fallback, err := session.ApplyControl(t.Context(), runtime.ControlMessage{
+		ID: "fallback", Kind: runtime.ControlKindFallback, Payload: map[string]any{"reason": "safe mode"},
+		Provenance: engine.Provenance{Source: "controller"},
+	})
+	if err != nil || fallback.Outcome != runtime.ControlOutcomeApplied || session.ContainmentState() != runtime.ContainmentStateFallback {
+		t.Fatalf("fallback outcome = %+v, %v state=%q", fallback, err, session.ContainmentState())
+	}
+	foundFallbackAudit := false
+	for _, event := range session.ControlEvents() {
+		if event.Kind == runtime.ControlKindFallback && event.Outcome == runtime.ControlOutcomeApplied {
+			foundFallbackAudit = true
+		}
+	}
+	if !foundFallbackAudit {
+		t.Fatalf("fallback control audit missing: %+v", session.ControlEvents())
+	}
+}

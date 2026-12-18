@@ -170,7 +170,12 @@ func (c *Controller) Apply(action Action, sessionID engine.SessionID, reason str
 	var next State
 	switch action {
 	case ActionContain, ActionOverride:
-		next = StateContained
+		switch c.state {
+		case StateStopped, StateFallback, StateQuarantined:
+			next = c.state
+		default:
+			next = StateContained
+		}
 	case ActionStop, ActionAbort:
 		next = StateStopped
 	case ActionFallback:

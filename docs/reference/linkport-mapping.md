@@ -51,3 +51,8 @@ No Linkport contract/port change is made in M2. Each candidate gap has an explic
 - [PASO Linkport bridge integration](https://github.com/LatentLink/paso/blob/main/docs/architecture/linkport-bridge-integration.md)
 - [DICE alignment](../program/dice-alignment.md)
 - [DICE coverage matrix](../program/dice-coverage-matrix.md)
+
+
+## Post-M6 update: resource unknown fail-closed behavior
+
+The Linkport binding's `ResourceBudgets` mapping now fails closed (structured `degraded`/`RESOURCE_USAGE_UNKNOWN` provider error) when any declared `ResourceEnvelope` entry has missing or explicitly unknown usage; it does not fabricate `Usage: 0` or return a partial budget list. Operationally: with no `ResourceLinkTime` provider wired, endpoint resource enforcement is skipped (Linkport behavior); with a provider wired and a descriptor declaring `ResourceEnvelope`, every declared kind must have truthful usage (for example the reference llama.cpp `*HTTPProtocol` reports no usage and therefore fails effectful commands closed unless the descriptor omits `ResourceEnvelope` or a truthful `Protocol`/`ResourceReporter` is supplied). There is no implicit opt-out. See [ADR-0004](../architecture/decisions/ADR-0004-post-m6-assurance-semantics.md) and [ENG-17](../requirements/engine-requirements.md).

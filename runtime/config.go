@@ -29,6 +29,15 @@ type Config struct {
 	TelemetryRetention    int
 	ContainmentMaxEvents  int
 
+	// Local resource/lifecycle/trust bounds (configurable local policy, not
+	// DICE notional thresholds). Zero values normalize to safe defaults.
+	TrustMaxClockSkew    time.Duration
+	MaxSessions          int
+	SessionIdleTTL       time.Duration
+	KVCheckpointMaxBytes int
+	MaxContextBytes      int
+	MaxArtifactBytes     int
+
 	// Admission/scheduling policy (host-local; configurable, not DICE
 	// notional thresholds).
 	MaxConcurrentRequests   int
@@ -52,6 +61,12 @@ func DefaultConfig() Config {
 		KVCheckpointRetention: kv.DefaultRetention,
 		TelemetryRetention:    telemetry.DefaultRetention,
 		ContainmentMaxEvents:  containment.DefaultMaxEvents,
+		TrustMaxClockSkew:     5 * time.Minute,
+		MaxSessions:           128,
+		SessionIdleTTL:        30 * time.Minute,
+		KVCheckpointMaxBytes:  16 << 20,
+		MaxContextBytes:       4 << 20,
+		MaxArtifactBytes:      4 << 20,
 		MaxQueuedRequests:     DefaultMaxQueuedRequests,
 		Recovery:              recovery.DefaultPolicy(),
 	}
@@ -86,11 +101,35 @@ func normalizeConfig(c Config) Config {
 	if c.ContainmentMaxEvents == 0 {
 		c.ContainmentMaxEvents = defaults.ContainmentMaxEvents
 	}
+	if c.TrustMaxClockSkew == 0 {
+		c.TrustMaxClockSkew = defaults.TrustMaxClockSkew
+	}
+	if c.MaxSessions == 0 {
+		c.MaxSessions = defaults.MaxSessions
+	}
+	if c.SessionIdleTTL == 0 {
+		c.SessionIdleTTL = defaults.SessionIdleTTL
+	}
+	if c.KVCheckpointMaxBytes == 0 {
+		c.KVCheckpointMaxBytes = defaults.KVCheckpointMaxBytes
+	}
+	if c.MaxContextBytes == 0 {
+		c.MaxContextBytes = defaults.MaxContextBytes
+	}
+	if c.MaxArtifactBytes == 0 {
+		c.MaxArtifactBytes = defaults.MaxArtifactBytes
+	}
 	if c.MaxConcurrentRequests == 0 {
 		c.MaxConcurrentRequests = c.ParallelSlots
 	}
 	if c.Recovery.BlastRadius == "" {
 		c.Recovery.BlastRadius = recovery.BlastRadiusSession
+	}
+	if c.Recovery.RecentWindow == 0 {
+		c.Recovery.RecentWindow = 5 * time.Minute
+	}
+	if c.Recovery.AutoRecoverCooldown == 0 {
+		c.Recovery.AutoRecoverCooldown = 30 * time.Second
 	}
 	if c.FallbackModels != nil {
 		c.FallbackModels = maps.Clone(c.FallbackModels)
@@ -134,6 +173,24 @@ func (c Config) Validate() error {
 	}
 	if c.ContainmentMaxEvents < 0 {
 		return invalid("config.validate", "containment_max_events", "must be non-negative")
+	}
+	if c.TrustMaxClockSkew < 0 {
+		return invalid("config.validate", "trust_max_clock_skew", "must be non-negative")
+	}
+	if c.MaxSessions < 0 {
+		return invalid("config.validate", "max_sessions", "must be non-negative")
+	}
+	if c.SessionIdleTTL < 0 {
+		return invalid("config.validate", "session_idle_ttl", "must be non-negative")
+	}
+	if c.KVCheckpointMaxBytes < 0 {
+		return invalid("config.validate", "kv_checkpoint_max_bytes", "must be non-negative")
+	}
+	if c.MaxContextBytes < 0 {
+		return invalid("config.validate", "max_context_bytes", "must be non-negative")
+	}
+	if c.MaxArtifactBytes < 0 {
+		return invalid("config.validate", "max_artifact_bytes", "must be non-negative")
 	}
 	if c.MaxConcurrentRequests <= 0 {
 		return invalid("config.validate", "max_concurrent_requests", "must be positive")
@@ -199,6 +256,12 @@ type EffectiveConfig struct {
 	KVCheckpointRetention   int
 	TelemetryRetention      int
 	ContainmentMaxEvents    int
+	TrustMaxClockSkew       time.Duration
+	MaxSessions             int
+	SessionIdleTTL          time.Duration
+	KVCheckpointMaxBytes    int
+	MaxContextBytes         int
+	MaxArtifactBytes        int
 	MaxConcurrentRequests   int
 	MaxQueuedRequests       int
 	PerSessionMaxConcurrent int
@@ -238,6 +301,12 @@ func (c Config) Effective() (EffectiveConfig, error) {
 		KVCheckpointRetention:   normalized.KVCheckpointRetention,
 		TelemetryRetention:      normalized.TelemetryRetention,
 		ContainmentMaxEvents:    normalized.ContainmentMaxEvents,
+		TrustMaxClockSkew:       normalized.TrustMaxClockSkew,
+		MaxSessions:             normalized.MaxSessions,
+		SessionIdleTTL:          normalized.SessionIdleTTL,
+		KVCheckpointMaxBytes:    normalized.KVCheckpointMaxBytes,
+		MaxContextBytes:         normalized.MaxContextBytes,
+		MaxArtifactBytes:        normalized.MaxArtifactBytes,
 		MaxConcurrentRequests:   normalized.MaxConcurrentRequests,
 		MaxQueuedRequests:       normalized.MaxQueuedRequests,
 		PerSessionMaxConcurrent: normalized.PerSessionMaxConcurrent,

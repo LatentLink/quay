@@ -46,6 +46,13 @@ type Service struct {
 type Config struct {
 	Runtime runtime.Config
 	Model   Model
+	// Host and Handle optionally share an existing runtime host/model load
+	// across multiple agents/composition bundles (weights-only sharing while
+	// each binding retains isolated session/trust scope). Nil Host creates and
+	// owns a fresh host; nil Handle loads/warms the model on the shared host or
+	// reuses its current loaded handle. Callers own a shared host lifecycle.
+	Host   *runtime.Host
+	Handle engine.ModelHandle
 
 	// Identity optionally overrides derived manifest/profile identity fields.
 	// It is ignored where Manifest or Profile are supplied explicitly.

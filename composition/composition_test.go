@@ -753,6 +753,19 @@ func TestBundleRevalidateProbesDetectsPostStartDrift(t *testing.T) {
 	if err := bundle.RevalidateProbes(t.Context()); err != nil {
 		t.Fatalf("RevalidateProbes(initial) = %v", err)
 	}
+	restarted, err := bundle.Host.RestartModel(t.Context(), bundle.Handle)
+	if err != nil {
+		t.Fatalf("RestartModel() = %v", err)
+	}
+	if restarted.Handle == bundle.Handle {
+		t.Fatal("RestartModel reused old handle")
+	}
+	if err := bundle.RevalidateProbes(t.Context()); err != nil {
+		t.Fatalf("RevalidateProbes(after restart) = %v", err)
+	}
+	if bundle.Handle != restarted.Handle {
+		t.Fatalf("bundle handle = %q after revalidation, want %q", bundle.Handle, restarted.Handle)
+	}
 	adapter.drift = true
 	if err := bundle.RevalidateProbes(t.Context()); err == nil || !strings.Contains(err.Error(), "disagree") {
 		t.Fatalf("RevalidateProbes(drift) = %v, want drift error", err)

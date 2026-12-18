@@ -307,7 +307,7 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 		s.mission = MissionContext{Intent: intent, Role: role, Notes: notes, Version: version, Provenance: message.Provenance, UpdatedAt: now}
 		result = Result{Outcome: OutcomeRecorded, Hook: "mission_context", Version: version}
 	case KindFallback, KindAbort:
-		result = Result{Outcome: OutcomeApplied, Hook: string(message.Kind)}
+		result = Result{Outcome: OutcomeUnsupported, Hook: string(message.Kind), Reason: "fallback/abort effects are applied by session containment hooks, not control.State"}
 	default:
 		result = Result{Outcome: OutcomeUnsupported, Reason: "unsupported control message kind"}
 	}
@@ -316,6 +316,18 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 	event.Reason = result.Reason
 	event = s.appendEventLocked(event)
 	return result, event, nil
+}
+
+// RecordExternalAction appends an audit event for a control action whose effect
+// is implemented by session containment (fallback/abort), preserving the
+// control event timeline without claiming control.State performed the effect.
+func (s *State) RecordExternalAction(kind Kind, hook, reason string, provenance engine.Provenance, outcome Outcome) Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	event := Event{
+		Kind: kind, Outcome: outcome, Hook: hook, Reason: reason, Provenance: provenance, Timestamp: s.now(),
+	}
+	return s.appendEventLocked(event)
 }
 
 func (s *State) appendEventLocked(event Event) Event {
@@ -611,7 +623,7 @@ func SupportedHooks(descriptor engine.ModelDescriptor) []string {
 	// manifests do not advertise it as applied.
 	hooks := []string{
 		"expectation", "invariance", "role", "control_target",
-		"fallback", "abort", "mission_context", "context", "memory",
+		"fallback", "abort", "mission_context",
 	}
 	if descriptor.Profile.AllowsDeepHooks() {
 		for _, capability := range descriptor.Capabilities {

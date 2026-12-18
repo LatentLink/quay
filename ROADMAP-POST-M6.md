@@ -8,9 +8,9 @@ tags: [quay, roadmap, post-m6, audit, remediation, dice]
 
 Canonical remediation roadmap for the [2026-12-18 full systems/DICE audit](docs/planning/audits/2026-12-18-full-systems-dice-audit.md). M0–M6 remain the completed baseline in [ROADMAP.md](ROADMAP.md); this document tracks post-M6 audit findings without reopening completed milestones. Finding closure is tracked in [audit-traceability.md](docs/planning/audit-traceability.md); H0 decisions are in [ADR-0004](docs/architecture/decisions/ADR-0004-post-m6-assurance-semantics.md); code seams/sequencing are in [remediation-integration-map.md](docs/planning/remediation-integration-map.md); Linkport impact is in [linkport-northbound-impact.md](docs/planning/linkport-northbound-impact.md); external/deployment gaps are in [external-deployment-gaps.md](docs/planning/external-deployment-gaps.md).
 
-- **Status:** Active — H0 decisions/requirements captured in ADR-0004 and requirement docs; H0 verification pending; H1–H5 pending.
+- **Status:** H0–H4 implemented/verified with evidence; H5 final frontier/reviewer validation and local gates active. Linkport IF-17/IF-18 implemented locally (`13ae054`) with Linkport gates passed; Quay pin bump/composition wiring pending Linkport publication (local-only no-push constraint).
 - **Baseline:** HEAD `8d73170` (M0–M6 complete). Baseline local gate evidence is recorded in [docs/planning/evidence.md](docs/planning/evidence.md); the frontier audit itself was static and did not execute tests.
-- **Active task queue:** [TASKS.md](TASKS.md) (post-M6 task blocks added as phases start).
+- **Active task queue:** [TASKS.md](TASKS.md) (H5 remaining; completed H0–H4 task blocks removed after verification).
 - **Foundational constraints:** preserve existing `RT-*`/`ENG-*`/`IF-*` IDs and M0–M6 history; no new central planner/global truth/policy/control algorithm/P2P transport in Quay; no hard-coded DICE notional thresholds; no evaluator/ground-truth leakage; no operational certification/DICE-validation overclaim (`LP-CON-004`); keep Quay/Linkport/PASO boundaries; offline deterministic tests; Linkport changes require Linkport-repo ADR/conformance/version pin bump.
 
 ## Requirement assignment (post-M6 H phases)

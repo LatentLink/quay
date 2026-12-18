@@ -29,7 +29,13 @@ type HTTPConfig struct {
 	Version string
 	Build   string
 	Clock   func() time.Time
+	// Timeout bounds each HTTP request (zero uses DefaultHTTPTimeout; negative
+	// is invalid). It is configurable local policy, not a DICE threshold.
+	Timeout time.Duration
 }
+
+// DefaultHTTPTimeout bounds reference HTTP protocol requests when unset.
+const DefaultHTTPTimeout = 30 * time.Second
 
 // HTTPProtocol is a thin loopback-only HTTP bridge to an upstream llama.cpp
 // server (no proxy, no inherited credentials, no implicit external egress).
@@ -51,6 +57,13 @@ func NewHTTPProtocol(cfg HTTPConfig) (*HTTPProtocol, error) {
 	if strings.TrimSpace(cfg.Model) == "" {
 		return nil, fmt.Errorf("llamacpp: model identity is required for pinned server verification")
 	}
+	if cfg.Timeout < 0 {
+		return nil, fmt.Errorf("llamacpp: timeout must not be negative")
+	}
+	timeout := cfg.Timeout
+	if timeout == 0 {
+		timeout = DefaultHTTPTimeout
+	}
 	clock := cfg.Clock
 	if clock == nil {
 		clock = time.Now
@@ -67,13 +80,14 @@ func NewHTTPProtocol(cfg HTTPConfig) (*HTTPProtocol, error) {
 		Proxy:             nil,
 		DisableKeepAlives: true,
 		ForceAttemptHTTP2: false,
-		DialContext:       (&net.Dialer{}).DialContext,
+		DialContext:       (&net.Dialer{Timeout: timeout}).DialContext,
 	}
 	return &HTTPProtocol{
 		baseURL: baseURL,
 		model:   cfg.Model,
 		client: &http.Client{
 			Transport: transport,
+			Timeout:   timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -394,6 +408,10 @@ func (p *HTTPProtocol) postJSON(ctx context.Context, path string, payload, targe
 func mapTransportError(op string, err error) *engine.Error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return engine.MapError(op, err)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return engine.NewError(engine.ErrTimeout, engine.CodeTimeout, op, "llama.cpp server request timed out")
 	}
 	// Never copy upstream process/log text into the structured error.
 	return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, op, "llama.cpp server request failed")

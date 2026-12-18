@@ -295,8 +295,10 @@ func (h *Host) sessionsForModel(modelID engine.ModelID) []AffectedSession {
 	}
 	h.sessionsMu.Unlock()
 	affected := make([]AffectedSession, 0, len(sessions))
+	now := h.now().UTC()
+	window := h.config.Recovery.RecentWindow
 	for _, session := range sessions {
-		if !session.usesModel(modelID) {
+		if !session.usesModel(modelID) || !session.recentlyActive(window, now) {
 			continue
 		}
 		state, _ := session.containmentStatus()
@@ -385,6 +387,26 @@ func (h *Host) Recover(ctx context.Context, request RecoveryRequest) (RecoveryRe
 				engine.WithDetail("policy_blast_radius", string(report.PolicyBlastRadius)),
 				engine.WithDetail("required_blast_radius", string(report.RequiredBlastRadius)))
 		}
+		// Deterministically drain/cancel in-flight affected work and notify
+		// affected sessions before restart so model reload cannot race them.
+		for _, affected := range decision.Affected {
+			session, ok := h.existingSessionByKey(sessionKey{scope: affected.Scope, id: affected.SessionID})
+			drained := false
+			if ok && session.activeCount() > 0 {
+				_ = session.cancelActive(ctx)
+				drained = true
+				report.Drained = append(report.Drained, affected)
+			}
+			h.emit(TelemetryEvent{
+				EventType: "availability_event", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+				SessionID: affected.SessionID,
+				Payload: map[string]any{
+					"action": "recovery_affected", "model_id": string(id), "handle": string(handle),
+					"scope": affected.Scope, "active_requests": affected.ActiveRequests,
+					"containment_state": affected.ContainmentState, "drained": drained,
+				},
+			})
+		}
 		if _, err := h.RestartModel(ctx, handle); err != nil {
 			h.emitRecoveryEvent(report)
 			return report, err
@@ -460,6 +482,7 @@ func (h *Host) emitRecoveryEvent(report RecoveryReport) {
 			"required_blast_radius": string(report.RequiredBlastRadius),
 			"allowed":               report.Allowed, "completed": report.Completed,
 			"reason": report.Reason, "affected": refs, "affected_count": len(report.Affected),
+			"drained_count": len(report.Drained),
 		},
 	})
 }
@@ -489,6 +512,22 @@ func (h *Host) handleEngineFailure(ctx context.Context, modelID engine.ModelID, 
 	if !h.config.Recovery.AutoRecoverOnFailure {
 		return
 	}
+	cooldown := h.config.Recovery.AutoRecoverCooldown
+	now := h.now().UTC()
+	h.autoRecoveryMu.Lock()
+	if last, ok := h.autoRecoveryLast[id]; ok && cooldown > 0 && now.Sub(last) < cooldown {
+		h.autoRecoveryMu.Unlock()
+		h.emit(TelemetryEvent{
+			EventType: "availability_event", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+			SessionID: ref.SessionID, Payload: map[string]any{
+				"action": "auto_recovery_skipped", "model_id": string(id), "handle": string(handle),
+				"reason": "auto-recovery cooldown active",
+			},
+		})
+		return
+	}
+	h.autoRecoveryLast[id] = now
+	h.autoRecoveryMu.Unlock()
 	if !current {
 		h.emit(TelemetryEvent{
 			EventType: "availability_event", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
