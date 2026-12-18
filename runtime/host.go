@@ -282,11 +282,13 @@ func (h *Host) Shutdown(ctx context.Context) error {
 			entry.status = ModelStatusUnloaded
 		}
 		h.mu.Unlock()
+		h.sessionOpsMu.Lock()
 		h.sessionsMu.Lock()
 		clear(h.sessions)
 		clear(h.evictedSnapshots)
 		h.evictedOrder = nil
 		h.sessionsMu.Unlock()
+		h.sessionOpsMu.Unlock()
 		return nil
 	}
 	if len(errs) == 1 {

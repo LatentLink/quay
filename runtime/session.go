@@ -182,6 +182,9 @@ func (h *Host) OpenSession(ctx context.Context, ref SessionRef) (*Session, error
 	key := sessionKey{scope: ref.Scope, id: ref.SessionID}
 	h.sessionOpsMu.Lock()
 	defer h.sessionOpsMu.Unlock()
+	if err := h.closedError("open_session"); err != nil {
+		return nil, err
+	}
 	h.sessionsMu.Lock()
 	if existing, ok := h.sessions[key]; ok {
 		existing.touch()
@@ -350,11 +353,31 @@ func (s *Session) cancelActive(ctx context.Context) error {
 		if work.cancelAdapter == nil {
 			continue
 		}
-		if err := work.cancelAdapter(context.WithoutCancel(ctx)); err != nil && !engine.HasCode(err, engine.CodeNotFound) {
+		if err := s.cancelAdapter(ctx, work.cancelAdapter); err != nil && !engine.HasCode(err, engine.CodeNotFound) {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Session) cancelAdapter(ctx context.Context, cancelAdapter func(context.Context) error) error {
+	timeout := s.host.config.AdapterCancelTimeout
+	base := context.WithoutCancel(ctx)
+	if timeout <= 0 {
+		return cancelAdapter(base)
+	}
+	callCtx, cancel := context.WithTimeout(base, timeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- cancelAdapter(callCtx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-callCtx.Done():
+		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "cancel_adapter",
+			fmt.Sprintf("adapter cancel did not complete within %s", timeout),
+			engine.WithCause(callCtx.Err()))
+	}
 }
 
 func (s *Session) activeCount() int {

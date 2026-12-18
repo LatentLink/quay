@@ -242,6 +242,7 @@ func (h *Host) WipeScope(ctx context.Context, scope, reason string, provenance e
 	}
 	h.sessionsMu.Lock()
 	delete(h.scopeContainment, scope)
+	h.clearScopeEvictedSnapshotsLocked(scope)
 	h.sessionsMu.Unlock()
 	h.emit(TelemetryEvent{
 		EventType: "scope_containment_event", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
@@ -276,4 +277,19 @@ func (h *Host) trustReleaseBlocked(op, scope string) error {
 			engine.WithDetail("credential_status", evidence.CredentialStatus))
 	}
 	return nil
+}
+
+func (h *Host) clearScopeEvictedSnapshotsLocked(scope string) {
+	for key := range h.evictedSnapshots {
+		if key.scope == scope {
+			delete(h.evictedSnapshots, key)
+		}
+	}
+	kept := h.evictedOrder[:0]
+	for _, key := range h.evictedOrder {
+		if key.scope != scope {
+			kept = append(kept, key)
+		}
+	}
+	h.evictedOrder = kept
 }

@@ -39,7 +39,9 @@ type RuntimeConfig struct {
 	ContainmentMaxEvents      int
 	TrustMaxClockSkewNanos    int64
 	MaxSessions               int
+	MaxSessionsPerScope       int
 	SessionIdleTTLNanos       int64
+	AdapterCancelTimeoutNanos int64
 	KVCheckpointMaxBytes      int
 	MaxContextBytes           int
 	MaxArtifactBytes          int
@@ -167,7 +169,7 @@ func (b Bundle) Validate() error {
 	if !b.Runtime.PromptCacheMode.Valid() {
 		return fmt.Errorf("repro: invalid prompt_cache_mode %q", b.Runtime.PromptCacheMode)
 	}
-	if b.Runtime.TrustMaxClockSkewNanos < 0 || b.Runtime.MaxSessions < 0 || b.Runtime.SessionIdleTTLNanos < 0 ||
+	if b.Runtime.TrustMaxClockSkewNanos < 0 || b.Runtime.MaxSessions < 0 || b.Runtime.MaxSessionsPerScope < 0 || b.Runtime.SessionIdleTTLNanos < 0 || b.Runtime.AdapterCancelTimeoutNanos < 0 ||
 		b.Runtime.KVCheckpointMaxBytes < 0 || b.Runtime.MaxContextBytes < 0 || b.Runtime.MaxArtifactBytes < 0 || b.Runtime.MaxEvictedSnapshots < 0 || b.Runtime.MaxEvictedSnapshotBytes < 0 ||
 		b.Runtime.RecoveryRecentWindowNanos < 0 || b.Runtime.AutoRecoverCooldownNanos < 0 {
 		return errors.New("repro: runtime resource/lifecycle/trust bounds must be non-negative")
@@ -293,7 +295,9 @@ func Compare(expected, actual Bundle) AuditResult {
 	check("runtime.auto_recover_cooldown", expected.Runtime.AutoRecoverCooldownNanos, actual.Runtime.AutoRecoverCooldownNanos)
 	check("runtime.trust_max_clock_skew", expected.Runtime.TrustMaxClockSkewNanos, actual.Runtime.TrustMaxClockSkewNanos)
 	check("runtime.max_sessions", expected.Runtime.MaxSessions, actual.Runtime.MaxSessions)
+	check("runtime.max_sessions_per_scope", expected.Runtime.MaxSessionsPerScope, actual.Runtime.MaxSessionsPerScope)
 	check("runtime.session_idle_ttl", expected.Runtime.SessionIdleTTLNanos, actual.Runtime.SessionIdleTTLNanos)
+	check("runtime.adapter_cancel_timeout", expected.Runtime.AdapterCancelTimeoutNanos, actual.Runtime.AdapterCancelTimeoutNanos)
 	check("runtime.kv_checkpoint_max_bytes", expected.Runtime.KVCheckpointMaxBytes, actual.Runtime.KVCheckpointMaxBytes)
 	check("runtime.max_context_bytes", expected.Runtime.MaxContextBytes, actual.Runtime.MaxContextBytes)
 	check("runtime.max_artifact_bytes", expected.Runtime.MaxArtifactBytes, actual.Runtime.MaxArtifactBytes)

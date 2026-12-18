@@ -33,7 +33,9 @@ type Config struct {
 	// DICE notional thresholds). Zero values normalize to safe defaults.
 	TrustMaxClockSkew       time.Duration
 	MaxSessions             int
+	MaxSessionsPerScope     int
 	SessionIdleTTL          time.Duration
+	AdapterCancelTimeout    time.Duration
 	KVCheckpointMaxBytes    int
 	MaxContextBytes         int
 	MaxArtifactBytes        int
@@ -65,7 +67,9 @@ func DefaultConfig() Config {
 		ContainmentMaxEvents:    containment.DefaultMaxEvents,
 		TrustMaxClockSkew:       5 * time.Minute,
 		MaxSessions:             128,
+		MaxSessionsPerScope:     64,
 		SessionIdleTTL:          0, // auto TTL eviction disabled by default (explicit policy opt-in)
+		AdapterCancelTimeout:    5 * time.Second,
 		KVCheckpointMaxBytes:    16 << 20,
 		MaxContextBytes:         4 << 20,
 		MaxArtifactBytes:        4 << 20,
@@ -110,6 +114,15 @@ func normalizeConfig(c Config) Config {
 	}
 	if c.MaxSessions == 0 {
 		c.MaxSessions = defaults.MaxSessions
+	}
+	if c.MaxSessionsPerScope == 0 {
+		c.MaxSessionsPerScope = defaults.MaxSessionsPerScope
+	}
+	if c.MaxSessions > 0 && c.MaxSessionsPerScope > c.MaxSessions {
+		c.MaxSessionsPerScope = c.MaxSessions
+	}
+	if c.AdapterCancelTimeout == 0 {
+		c.AdapterCancelTimeout = defaults.AdapterCancelTimeout
 	}
 	if c.KVCheckpointMaxBytes == 0 {
 		c.KVCheckpointMaxBytes = defaults.KVCheckpointMaxBytes
@@ -184,8 +197,14 @@ func (c Config) Validate() error {
 	if c.MaxSessions < 0 {
 		return invalid("config.validate", "max_sessions", "must be non-negative")
 	}
+	if c.MaxSessionsPerScope < 0 {
+		return invalid("config.validate", "max_sessions_per_scope", "must be non-negative")
+	}
 	if c.SessionIdleTTL < 0 {
 		return invalid("config.validate", "session_idle_ttl", "must be non-negative")
+	}
+	if c.AdapterCancelTimeout < 0 {
+		return invalid("config.validate", "adapter_cancel_timeout", "must be non-negative")
 	}
 	if c.KVCheckpointMaxBytes < 0 {
 		return invalid("config.validate", "kv_checkpoint_max_bytes", "must be non-negative")
@@ -268,7 +287,9 @@ type EffectiveConfig struct {
 	ContainmentMaxEvents    int
 	TrustMaxClockSkew       time.Duration
 	MaxSessions             int
+	MaxSessionsPerScope     int
 	SessionIdleTTL          time.Duration
+	AdapterCancelTimeout    time.Duration
 	KVCheckpointMaxBytes    int
 	MaxContextBytes         int
 	MaxArtifactBytes        int
@@ -315,7 +336,9 @@ func (c Config) Effective() (EffectiveConfig, error) {
 		ContainmentMaxEvents:    normalized.ContainmentMaxEvents,
 		TrustMaxClockSkew:       normalized.TrustMaxClockSkew,
 		MaxSessions:             normalized.MaxSessions,
+		MaxSessionsPerScope:     normalized.MaxSessionsPerScope,
 		SessionIdleTTL:          normalized.SessionIdleTTL,
+		AdapterCancelTimeout:    normalized.AdapterCancelTimeout,
 		KVCheckpointMaxBytes:    normalized.KVCheckpointMaxBytes,
 		MaxContextBytes:         normalized.MaxContextBytes,
 		MaxArtifactBytes:        normalized.MaxArtifactBytes,

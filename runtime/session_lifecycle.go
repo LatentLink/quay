@@ -77,8 +77,19 @@ func (h *Host) makeRoomForSession(ctx context.Context, scope string) error {
 	}
 	h.sessionsMu.Lock()
 	count := len(h.sessions)
+	scopeCount := 0
+	for _, existing := range h.sessions {
+		if existing.ref.Scope == scope {
+			scopeCount++
+		}
+	}
 	h.sessionsMu.Unlock()
-	if h.config.MaxSessions <= 0 || count < h.config.MaxSessions {
+	maxSessions := h.config.MaxSessions
+	perScope := h.config.MaxSessionsPerScope
+	roomAvailable := func(total, scoped int) bool {
+		return (maxSessions <= 0 || total < maxSessions) && (perScope <= 0 || scoped < perScope)
+	}
+	if roomAvailable(count, scopeCount) {
 		return nil
 	}
 	sort.SliceStable(idle, func(i, j int) bool {
@@ -87,14 +98,18 @@ func (h *Host) makeRoomForSession(ctx context.Context, scope string) error {
 	for _, session := range idle {
 		if h.evictSession(ctx, session) {
 			count--
-			if count < h.config.MaxSessions {
+			scopeCount--
+			if roomAvailable(count, scopeCount) {
 				return nil
 			}
 		}
 	}
 	return engine.NewError(engine.ErrCapacity, engine.CodeCapacity, "open_session",
-		fmt.Sprintf("session capacity %d reached with no evictable idle active sessions", h.config.MaxSessions),
-		engine.WithDetail("max_sessions", fmt.Sprintf("%d", h.config.MaxSessions)))
+		fmt.Sprintf("session capacity reached for scope %q (host %d/%d, scope %d/%d) with no evictable idle active sessions",
+			scope, count, maxSessions, scopeCount, perScope),
+		engine.WithDetail("scope", scope),
+		engine.WithDetail("max_sessions", fmt.Sprintf("%d", maxSessions)),
+		engine.WithDetail("max_sessions_per_scope", fmt.Sprintf("%d", perScope)))
 }
 
 func (h *Host) evictSession(ctx context.Context, session *Session) bool {

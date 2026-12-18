@@ -125,7 +125,7 @@ evidence, applied := host.TrustEvidenceForScope("agent-a")
 
 ## 6. Sessions: close, bounds, eviction, and snapshot recovery
 
-Defaults are local policy, not DICE thresholds: `MaxSessions=128`, `SessionIdleTTL=0` (automatic idle eviction **disabled** by default), context/artifact/KV byte caps, `MaxEvictedSnapshots=64`, `MaxEvictedSnapshotBytes=8 MiB`.
+Defaults are local policy, not DICE thresholds: `MaxSessions=128`, `MaxSessionsPerScope=64`, `SessionIdleTTL=0` (automatic idle eviction **disabled** by default), context/artifact/KV byte caps, `MaxEvictedSnapshots=64`, `MaxEvictedSnapshotBytes=8 MiB`, and `AdapterCancelTimeout=5s`. Set `MaxSessionsPerScope=MaxSessions` if one scope should be allowed to use the full host budget.
 
 ```go
 snap, _ := session.Snapshot(ctx)          // caller can snapshot before explicit close
@@ -144,7 +144,7 @@ if ok {
 }
 ```
 
-Set `MaxEvictedSnapshots: 0` to disable snapshot retention. `Host.EvictIdleSessions(ctx)` is an explicit trigger when `SessionIdleTTL > 0` is configured. `WipeScope` refuses sessions with active work. `IsolationReport` includes dropped vs evicted telemetry counts.
+Set `MaxEvictedSnapshots: 0` to disable snapshot retention. `Host.EvictIdleSessions(ctx)` is an explicit trigger when `SessionIdleTTL > 0` is configured. `WipeScope` refuses sessions with active work and clears retained evicted snapshots for that scope. `IsolationReport` includes dropped vs evicted telemetry counts.
 
 ## 7. Cache receipts, resources, and prompt-cache honesty
 
@@ -171,4 +171,4 @@ Set `MaxEvictedSnapshots: 0` to disable snapshot retention. `Host.EvictIdleSessi
 - Linkport `Endpoint.Interact` remains non-effectful by design (it is not blocked by endpoint `effectfulBlocked`); Quay session/scope containment stops generation, and backend containment propagation depends on optional Linkport `ports.ContainmentProvider`/release extensions once published.
 - `Host.ControlHooks`/manifest `control_hooks` do not advertise `steering` (nor intervention/context/memory) because those targets are recorded/state-only without an engine actuation path; control actions report `recorded` vs `applied` honestly.
 - Secret redaction mutates text and emits `secret_redaction`/`redaction_degradation`; opaque non-text bytes with no text mutation emit a distinct `non_text_redaction_boundary` record instead of claiming secret mutation.
-- `MaxSessions` is host-global while eviction is scope-local (shared-host capacity fairness follow-up); `sessionOpsMu` serializes session/scope operations and may delay opens while a snapshot/wipe or adapter cancel callback is slow.
+- `MaxSessions` is host-global while eviction is scope-local; `MaxSessionsPerScope` prevents one scope from consuming the whole budget, but multiple scopes can still collectively fill the host cap. `sessionOpsMu` serializes session/scope operations and may delay opens while snapshot/wipe KV I/O is slow; adapter cancel callbacks are bounded by `AdapterCancelTimeout`.
