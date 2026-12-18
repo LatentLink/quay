@@ -93,8 +93,8 @@ func (r ProbeRequest) Validate() error {
 		if !r.HookKind.Valid() || r.HookKind.CapabilityKind() != r.Kind {
 			return invalid("probe_request.validate", "hook_kind", "deep capability requires matching valid hook kind")
 		}
-	} else if r.HookKind != "" {
-		return invalid("probe_request.validate", "hook_kind", "non-deep capability must not set hook kind")
+	} else if r.HookKind != "" && (!r.HookKind.Valid() || r.HookKind.CapabilityKind() != r.Kind) {
+		return invalid("probe_request.validate", "hook_kind", "capability hook kind must match capability kind")
 	}
 	return nil
 }
@@ -132,8 +132,8 @@ func (r ProbeResult) Validate() error {
 		if !r.HookKind.Valid() || r.HookKind.CapabilityKind() != r.Kind {
 			return invalid("probe_result.validate", "hook_kind", "deep capability requires matching valid hook kind")
 		}
-	} else if r.HookKind != "" {
-		return invalid("probe_result.validate", "hook_kind", "non-deep capability must not set hook kind")
+	} else if r.HookKind != "" && (!r.HookKind.Valid() || r.HookKind.CapabilityKind() != r.Kind) {
+		return invalid("probe_result.validate", "hook_kind", "capability hook kind must match capability kind")
 	}
 	if r.Evidence == "" {
 		return invalid("probe_result.validate", "evidence", "must not be empty")

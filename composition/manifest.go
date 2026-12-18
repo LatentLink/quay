@@ -27,7 +27,7 @@ func buildManifest(ctx context.Context, host *runtime.Host, handle engine.ModelH
 		if err := validateDeepCapabilityNames(manifest, descriptor); err != nil {
 			return contract.CapabilityManifest{}, err
 		}
-		if err := validateMemoryContextOps(manifest.MemoryContextOps, config.MemoryStore != nil); err != nil {
+		if err := validateMemoryContextOps(manifest.MemoryContextOps); err != nil {
 			return contract.CapabilityManifest{}, err
 		}
 		return manifest, nil
@@ -92,12 +92,9 @@ func buildManifest(ctx context.Context, host *runtime.Host, handle engine.ModelH
 	}
 	memoryOps := config.Identity.MemoryContextOps
 	if memoryOps == nil {
-		memoryOps = []string{}
-		if config.MemoryStore != nil {
-			memoryOps = []string{"read", "write", "invalidate"}
-		}
+		memoryOps = []string{"read", "write", "invalidate"}
 	} else {
-		if err := validateMemoryContextOps(memoryOps, config.MemoryStore != nil); err != nil {
+		if err := validateMemoryContextOps(memoryOps); err != nil {
 			return contract.CapabilityManifest{}, err
 		}
 		memoryOps = slices.Clone(memoryOps)
@@ -320,10 +317,7 @@ func validateDeepCapabilityNames(manifest contract.CapabilityManifest, descripto
 	return nil
 }
 
-func validateMemoryContextOps(ops []string, memoryStoreWired bool) error {
-	if len(ops) > 0 && !memoryStoreWired {
-		return fmt.Errorf("composition: memory_context_ops %v declared without a wired MemoryStore", ops)
-	}
+func validateMemoryContextOps(ops []string) error {
 	for _, op := range ops {
 		switch op {
 		case "read", "write", "invalidate":

@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/LatentLink/quay/engine"
+	"github.com/LatentLink/quay/runtime/kv"
+	"github.com/LatentLink/quay/runtime/measure"
 )
 
 // ModelStatus is the lifecycle state of a registered model.
@@ -37,17 +40,24 @@ type Host struct {
 	lifecycleMu sync.Mutex
 	config      Config
 	effective   EffectiveConfig
+	now         func() time.Time
+	timebase    measure.Timebase
+	kvStore     *kv.Store
 	closed      bool
 	models      map[engine.ModelID]*modelEntry
 	handles     map[engine.ModelHandle]engine.ModelID
+	sessionsMu  sync.Mutex
+	sessions    map[sessionKey]*Session
 }
 
 // NewHost constructs a runtime host with explicit options.
 func NewHost(opts ...Option) (*Host, error) {
 	h := &Host{
-		config:  normalizeConfig(DefaultConfig()),
-		models:  make(map[engine.ModelID]*modelEntry),
-		handles: make(map[engine.ModelHandle]engine.ModelID),
+		config:   normalizeConfig(DefaultConfig()),
+		now:      time.Now,
+		models:   make(map[engine.ModelID]*modelEntry),
+		handles:  make(map[engine.ModelHandle]engine.ModelID),
+		sessions: make(map[sessionKey]*Session),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -60,6 +70,16 @@ func NewHost(opts ...Option) (*Host, error) {
 		return nil, err
 	}
 	h.effective = effective
+	h.timebase = effective.Timebase
+	if h.now == nil {
+		h.now = time.Now
+	}
+	now := func() time.Time { return h.now().UTC() }
+	store, err := kv.NewStore(h.config.KVCheckpointDir, h.config.KVCheckpointRetention, now)
+	if err != nil {
+		return nil, err
+	}
+	h.kvStore = store
 	return h, nil
 }
 
@@ -189,6 +209,9 @@ func (h *Host) Shutdown(ctx context.Context) error {
 			entry.status = ModelStatusUnloaded
 		}
 		h.mu.Unlock()
+		h.sessionsMu.Lock()
+		clear(h.sessions)
+		h.sessionsMu.Unlock()
 		return nil
 	}
 	if len(errs) == 1 {

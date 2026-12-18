@@ -157,12 +157,15 @@ const (
 	DeepHookActivations DeepHookKind = "activations"
 	DeepHookKVState     DeepHookKind = "kv_state"
 	DeepHookSteering    DeepHookKind = "steering"
+	DeepHookEmbeddings  DeepHookKind = "embeddings"
+	DeepHookMultimodal  DeepHookKind = "multimodal"
 )
 
 // Valid reports whether k is a known deep-hook kind.
 func (k DeepHookKind) Valid() bool {
 	switch k {
-	case DeepHookLogits, DeepHookActivations, DeepHookKVState, DeepHookSteering:
+	case DeepHookLogits, DeepHookActivations, DeepHookKVState, DeepHookSteering,
+		DeepHookEmbeddings, DeepHookMultimodal:
 		return true
 	default:
 		return false
@@ -180,6 +183,10 @@ func (k DeepHookKind) CapabilityKind() CapabilityKind {
 		return CapabilityKVState
 	case DeepHookSteering:
 		return CapabilitySteering
+	case DeepHookEmbeddings:
+		return CapabilityEmbeddings
+	case DeepHookMultimodal:
+		return CapabilityMultimodal
 	default:
 		return ""
 	}
@@ -209,8 +216,8 @@ func (c Capability) Validate() error {
 		if !c.HookKind.Valid() || c.HookKind.CapabilityKind() != c.Kind {
 			return invalid("capability.validate", "hook_kind", "deep capability requires matching valid hook kind")
 		}
-	} else if c.HookKind != "" {
-		return invalid("capability.validate", "hook_kind", "non-deep capability must not set hook kind")
+	} else if c.HookKind != "" && (!c.HookKind.Valid() || c.HookKind.CapabilityKind() != c.Kind) {
+		return invalid("capability.validate", "hook_kind", "capability hook kind must match capability kind")
 	}
 	if (c.Declared == AvailabilityUnavailable || c.Declared == AvailabilityDegraded) && c.Reason == "" {
 		return invalid("capability.validate", "reason", "must be set when capability is unavailable or degraded")
@@ -452,7 +459,7 @@ func (d ModelDescriptor) Validate() error {
 			return invalid("model_descriptor.validate", "capabilities", fmt.Sprintf("duplicate capability %q", capability.Name))
 		}
 		seenCapabilities[capability.Name] = struct{}{}
-		if !d.Profile.AllowsDeepHooks() && capability.Kind.IsDeep() && capability.Declared != AvailabilityUnavailable {
+		if !d.Profile.AllowsDeepHooks() && (capability.Kind.IsDeep() || capability.HookKind != "") && capability.Declared != AvailabilityUnavailable {
 			return invalid("model_descriptor.validate", "capabilities", fmt.Sprintf("profile %q must not declare deep capability %q as %q", d.Profile, capability.Name, capability.Declared))
 		}
 	}

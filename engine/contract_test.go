@@ -184,6 +184,68 @@ func TestDeepHookScaffoldValidation(t *testing.T) {
 	if err := request.Validate(); err != nil {
 		t.Fatalf("valid deep hook request rejected: %v", err)
 	}
+	restore := request
+	restore.Kind = engine.DeepHookKVState
+	restore.Operation = engine.DeepHookRestore
+	if err := restore.Validate(); err == nil {
+		t.Fatal("restore without input values accepted")
+	}
+	restore.InputValues = []float64{0.1, 0.2}
+	if err := restore.Validate(); err != nil {
+		t.Fatalf("valid restore request rejected: %v", err)
+	}
+	inspectValues := request
+	inspectValues.InputValues = []float64{0.1}
+	if err := inspectValues.Validate(); err == nil {
+		t.Fatal("inspect with input values accepted")
+	}
+	contradictory := metadata
+	contradictory.Units = "probability"
+	contradictory.Scale = "log_probability"
+	if err := (engine.DeepHookResult{Kind: engine.DeepHookLogits, Metadata: contradictory, Values: []float64{0.5}}).Validate(); err == nil {
+		t.Fatal("contradictory units/scale accepted")
+	}
+	badProbability := metadata
+	badProbability.Units = "probability"
+	badProbability.Scale = "normalized"
+	if err := (engine.DeepHookResult{Kind: engine.DeepHookLogits, Metadata: badProbability, Values: []float64{1.5}}).Validate(); err == nil {
+		t.Fatal("probability outside [0,1] accepted")
+	}
+	badLogprob := metadata
+	badLogprob.Units = "log_probability"
+	badLogprob.Scale = "normalized"
+	if err := (engine.DeepHookResult{Kind: engine.DeepHookLogits, Metadata: badLogprob, Values: []float64{0.5}}).Validate(); err == nil {
+		t.Fatal("positive log-probability accepted")
+	}
+	badDType := metadata
+	badDType.DType = "unknown-dtype"
+	if err := (engine.DeepHookResult{Kind: engine.DeepHookLogits, Metadata: badDType, Values: []float64{-0.5}}).Validate(); err == nil {
+		t.Fatal("unknown dtype accepted")
+	}
+	applyRequest := request
+	applyRequest.Kind = engine.DeepHookSteering
+	applyRequest.Operation = engine.DeepHookApply
+	if err := applyRequest.Validate(); err == nil {
+		t.Fatal("steering apply without strength accepted")
+	}
+	applyRequest.Strength = new(0.5)
+	if err := applyRequest.Validate(); err != nil {
+		t.Fatalf("valid steering apply request rejected: %v", err)
+	}
+	strengthOnInspect := request
+	strengthOnInspect.Strength = new(0.5)
+	if err := strengthOnInspect.Validate(); err == nil {
+		t.Fatal("strength on inspect accepted")
+	}
+	embeddingRequest := request
+	embeddingRequest.Kind = engine.DeepHookEmbeddings
+	if err := embeddingRequest.Validate(); err != nil {
+		t.Fatalf("embeddings deep hook request rejected: %v", err)
+	}
+	if engine.DeepHookEmbeddings.CapabilityKind() != engine.CapabilityEmbeddings ||
+		engine.DeepHookMultimodal.CapabilityKind() != engine.CapabilityMultimodal {
+		t.Fatal("new deep hook capability mapping is wrong")
+	}
 }
 
 func TestErrorMappingAndValidation(t *testing.T) {

@@ -67,27 +67,28 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 		return cleanup(fmt.Errorf("composition: warm up model: %w", err))
 	}
 
-	adapter, err := binding.New(binding.Config{
-		Host:        host,
-		Model:       config.Model.Descriptor.ID,
-		Handle:      loaded.Handle,
-		Now:         config.Now,
-		Source:      config.Source,
-		Version:     config.Version,
-		Environment: config.Environment,
-		Generation:  config.Generation,
-		Cache:       config.Cache,
-		LinkState:   config.LinkState,
-		Timebase:    config.Timebase,
-		Trust:       config.Trust,
-	})
-	if err != nil {
-		return cleanup(fmt.Errorf("composition: create Linkport binding: %w", err))
-	}
-
 	manifest, err := buildManifest(ctx, host, loaded.Handle, config.Model.Descriptor, config)
 	if err != nil {
 		return cleanup(err)
+	}
+	adapter, err := binding.New(binding.Config{
+		Host:            host,
+		Model:           config.Model.Descriptor.ID,
+		Handle:          loaded.Handle,
+		Now:             config.Now,
+		Source:          config.Source,
+		Version:         config.Version,
+		Environment:     config.Environment,
+		SessionScope:    manifest.AdaptorID,
+		MemorySessionID: engine.SessionID("session-" + manifest.AgentID),
+		Generation:      config.Generation,
+		Cache:           config.Cache,
+		LinkState:       config.LinkState,
+		Timebase:        config.Timebase,
+		Trust:           config.Trust,
+	})
+	if err != nil {
+		return cleanup(fmt.Errorf("composition: create Linkport binding: %w", err))
 	}
 	if err := verifyManifestProbes(ctx, adapter, manifest); err != nil {
 		return cleanup(err)
@@ -96,12 +97,16 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 	if err != nil {
 		return cleanup(err)
 	}
+	memoryStore := config.MemoryStore
+	if memoryStore == nil {
+		memoryStore = adapter
+	}
 
 	ep, err := endpoint.New(endpoint.Options{
 		RequiredContractVersion: config.RequiredContractVersion,
 		AgentBackend:            adapter,
 		CapabilityProber:        adapter,
-		MemoryStore:             config.MemoryStore,
+		MemoryStore:             memoryStore,
 		SimulationProvider:      config.SimulationProvider,
 		EventSink:               config.EventSink,
 		Authority:               config.Authority,

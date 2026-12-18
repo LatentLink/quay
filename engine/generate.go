@@ -74,6 +74,10 @@ func (m Message) Validate() error {
 }
 
 // SessionContext carries session/turn/context/KV handles across the boundary.
+// MemoryScope namespaces runtime-owned session state; adapters that keep
+// prompt/prefix, KV, grammar, or on-disk caches must include both SessionID and
+// MemoryScope in their cache keys (or disable caches) to avoid cross-agent
+// bleed.
 type SessionContext struct {
 	SessionID    SessionID
 	TurnID       TurnID
@@ -454,6 +458,8 @@ func (f StreamFrame) Validate() error {
 
 // Stream is an incremental generation stream. Next returns frames until a
 // terminal frame is delivered, then io.EOF; after Close it returns io.EOF.
+// Next is single-consumer: callers should not invoke it concurrently on the
+// same stream, while Close may be called concurrently to unblock a pending Next.
 // Cancellation/deadline failures are returned as structured errors. Close
 // releases adapter resources and is idempotent. Adapters with blocking Next
 // implementations should make Close/context cancellation unblock reads where

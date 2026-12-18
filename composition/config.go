@@ -71,7 +71,8 @@ type Config struct {
 	Timebase  func(context.Context) (contract.Timebase, error)
 
 	// Optional southbound provider ports owned by external components or later
-	// milestones. Unset ports are left unwired rather than faked.
+	// milestones. Unset ports are left unwired rather than faked; MemoryStore
+	// defaults to the binding's runtime-backed local memory store.
 	MemoryStore        ports.MemoryStore
 	SimulationProvider ports.SimulationProvider
 	EventSink          ports.EventSink

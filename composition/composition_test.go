@@ -387,7 +387,7 @@ func TestNewRejectsOverClaimedAndUnbackedInputs(t *testing.T) {
 			ops       []string
 			wantError bool
 		}{
-			{name: "ops without store", ops: []string{"read"}, wantError: true},
+			{name: "binding-backed ops without custom store", ops: []string{"read"}, wantError: false},
 			{name: "inert op with store", store: memoryStore{}, ops: []string{"read", "snapshot"}, wantError: true},
 			{name: "backed subset", store: memoryStore{}, ops: []string{"read", "invalidate"}, wantError: false},
 		} {
@@ -426,7 +426,7 @@ func TestNewRejectsOverClaimedAndUnbackedInputs(t *testing.T) {
 			reject bool
 		}{
 			{name: "inert op with store", store: memoryStore{}, ops: []string{"read", "snapshot"}, reject: true},
-			{name: "ops without store", ops: []string{"read"}, reject: true},
+			{name: "binding-backed op without custom store", ops: []string{"read"}, reject: false},
 			{name: "backed op with store", store: memoryStore{}, ops: []string{"read"}, reject: false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -579,6 +579,42 @@ func TestDerivedManifestHonorsEffectiveProfileAndAvailability(t *testing.T) {
 			t.Fatalf("degraded logits not listed unsupported: %+v", bundle.ProfileDeclaration)
 		}
 	})
+}
+
+func TestCompositionMemoryStoreWiringThroughLinkportEndpoint(t *testing.T) {
+	config := configFor(engine.ProfileOpenDeep)
+	bundle, err := composition.New(t.Context(), config)
+	if err != nil {
+		t.Fatalf("composition.New() = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := bundle.Shutdown(context.Background()); err != nil {
+			t.Errorf("Shutdown() = %v", err)
+		}
+	})
+	if len(bundle.Manifest.MemoryContextOps) != 3 {
+		t.Fatalf("default manifest memory ops = %v, want read/write/invalidate", bundle.Manifest.MemoryContextOps)
+	}
+	stored, err := bundle.Endpoint.WriteMemory(t.Context(), contract.MemoryEntry{
+		Key: "goal", Value: "survey",
+		Provenance: contract.Provenance{Source: "linkport-caller", Version: "1.0.0", Confidence: new(0.9)},
+	})
+	if err != nil {
+		t.Fatalf("WriteMemory() = %v", err)
+	}
+	if stored.Version == "" || stored.Provenance.Source == "" || stored.Provenance.Confidence == nil {
+		t.Fatalf("WriteMemory() stored = %+v", stored)
+	}
+	read, err := bundle.Endpoint.ReadMemory(t.Context(), "goal")
+	if err != nil || read.Value != "survey" || read.Version != stored.Version {
+		t.Fatalf("ReadMemory() = %+v, %v", read, err)
+	}
+	if err := bundle.Endpoint.InvalidateMemory(t.Context(), "goal"); err != nil {
+		t.Fatalf("InvalidateMemory() = %v", err)
+	}
+	if _, err := bundle.Endpoint.ReadMemory(t.Context(), "goal"); err == nil {
+		t.Fatal("ReadMemory(invalidated) returned nil error")
+	}
 }
 
 func TestNewWiresInjectedLinkTimeAndTrustCallbacks(t *testing.T) {

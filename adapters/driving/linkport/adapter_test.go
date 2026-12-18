@@ -53,12 +53,13 @@ func newMockBinding(t *testing.T, profile engine.AccessProfile, configure func(*
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)
 	config := binding.Config{
-		Host:    host,
-		Model:   descriptor.ID,
-		Handle:  handle,
-		Now:     fixedNow,
-		Source:  "quay-test",
-		Version: "test-1",
+		Host:         host,
+		Model:        descriptor.ID,
+		Handle:       handle,
+		Now:          fixedNow,
+		Source:       "quay-test",
+		Version:      "test-1",
+		SessionScope: "quay-test-scope",
 	}
 	if configure != nil {
 		configure(&config)
@@ -95,7 +96,7 @@ func TestNewValidation(t *testing.T) {
 	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
 	descriptor := adapter.Descriptor()
 	host, handle := newHost(t, adapter, descriptor)
-	valid := binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow}
+	valid := binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"}
 	if _, err := binding.New(valid); err != nil {
 		t.Fatalf("New(valid) = %v", err)
 	}
@@ -116,6 +117,7 @@ func TestNewValidation(t *testing.T) {
 		mutate func(*binding.Config)
 	}{
 		{name: "nil host", mutate: func(c *binding.Config) { c.Host = nil }},
+		{name: "missing scope", mutate: func(c *binding.Config) { c.SessionScope = "" }},
 		{name: "missing model", mutate: func(c *binding.Config) { c.Model = "" }},
 		{name: "missing handle", mutate: func(c *binding.Config) { c.Handle = "" }},
 		{name: "unregistered model", mutate: func(c *binding.Config) { c.Model = "missing" }},
@@ -174,7 +176,7 @@ func TestInteractAndStructuredErrors(t *testing.T) {
 		},
 	}
 	host, handle := newHost(t, scripted, descriptor)
-	bound, err = binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow})
+	bound, err = binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
 	if err != nil {
 		t.Fatalf("New(scripted) = %v", err)
 	}
@@ -182,6 +184,52 @@ func TestInteractAndStructuredErrors(t *testing.T) {
 	structured = requireStructured(t, err, contract.ErrorCategoryDegraded, engine.CodeOOM)
 	if !structured.Envelope.Retryable {
 		t.Fatal("retryable OOM not marked retryable")
+	}
+}
+
+func TestMemoryStoreMappingAndSessionIsolation(t *testing.T) {
+	adapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
+	descriptor := adapter.Descriptor()
+	host, handle := newHost(t, adapter, descriptor)
+	boundA, err := binding.New(binding.Config{
+		Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, Source: "quay-test",
+		SessionScope: "agent-a", MemorySessionID: "session-memory",
+	})
+	if err != nil {
+		t.Fatalf("New(a) = %v", err)
+	}
+	boundB, err := binding.New(binding.Config{
+		Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, Source: "quay-test",
+		SessionScope: "agent-b", MemorySessionID: "session-memory",
+	})
+	if err != nil {
+		t.Fatalf("New(b) = %v", err)
+	}
+	confidence := 0.7
+	stored, err := boundA.Write(t.Context(), contract.MemoryEntry{
+		Key: "goal", Value: "survey",
+		Provenance: contract.Provenance{Source: "caller", Version: "1", ContextRef: "ctx-1", Confidence: &confidence},
+	})
+	if err != nil {
+		t.Fatalf("Write() = %v", err)
+	}
+	if stored.Version != "1" || stored.Provenance.ContextRef != "ctx-1" || stored.Provenance.Confidence == nil || *stored.Provenance.Confidence != confidence {
+		t.Fatalf("Write() stored = %+v", stored)
+	}
+	read, err := boundA.Read(t.Context(), "goal")
+	if err != nil || read.Value != "survey" || read.Version != "1" {
+		t.Fatalf("Read() = %+v, %v", read, err)
+	}
+	_, err = boundB.Read(t.Context(), "goal")
+	structured := requireStructured(t, err, contract.ErrorCategoryBackendError, engine.CodeNotFound)
+	if structured.Envelope.Code != engine.CodeNotFound {
+		t.Fatalf("isolated read code = %q", structured.Envelope.Code)
+	}
+	if err := boundA.Invalidate(t.Context(), "goal"); err != nil {
+		t.Fatalf("Invalidate() = %v", err)
+	}
+	if _, err := boundA.Read(t.Context(), "goal"); !errors.As(err, new(*contract.StructuredError)) {
+		t.Fatalf("Read(invalidated) = %v, want structured not found", err)
 	}
 }
 
@@ -216,7 +264,7 @@ func TestEngineErrorMappingTable(t *testing.T) {
 				},
 			}
 			host, handle := newHost(t, scripted, descriptor)
-			bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow})
+			bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
 			if err != nil {
 				t.Fatalf("New() = %v", err)
 			}
@@ -263,14 +311,15 @@ func TestInteractPropagatesSessionContextProvenance(t *testing.T) {
 	}
 	host, handle := newHost(t, scripted, descriptor)
 	bound, err := binding.New(binding.Config{
-		Host:       host,
-		Model:      descriptor.ID,
-		Handle:     handle,
-		Now:        fixedNow,
-		Source:     "quay-test",
-		Version:    "test-1",
-		Generation: engine.GenerationConfig{Temperature: 0.3, MaxTokens: 8, Seed: new(int64(9))},
-		Cache:      engine.CacheRequest{PromptCache: engine.PromptCacheSession},
+		Host:         host,
+		Model:        descriptor.ID,
+		Handle:       handle,
+		Now:          fixedNow,
+		Source:       "quay-test",
+		Version:      "test-1",
+		SessionScope: "quay-test-scope",
+		Generation:   engine.GenerationConfig{Temperature: 0.3, MaxTokens: 8, Seed: new(int64(9))},
+		Cache:        engine.CacheRequest{PromptCache: engine.PromptCacheSession},
 	})
 	if err != nil {
 		t.Fatalf("New() = %v", err)
@@ -359,7 +408,7 @@ func TestProbeCapabilityMappingAndHonesty(t *testing.T) {
 		},
 	}
 	host, handle := newHost(t, scripted, descriptor)
-	degradedBinding, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow})
+	degradedBinding, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
 	if err != nil {
 		t.Fatalf("New() = %v", err)
 	}
@@ -499,7 +548,7 @@ func TestResourceKindMappingAndUnmatchedUsage(t *testing.T) {
 		},
 	}
 	host, handle := newHost(t, scripted, descriptor)
-	bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow})
+	bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
 	if err != nil {
 		t.Fatalf("New() = %v", err)
 	}
@@ -546,7 +595,7 @@ func TestResourceBudgetsRejectNegativeUsageAndReportErrors(t *testing.T) {
 		},
 	}
 	host, handle := newHost(t, scripted, descriptor)
-	bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow})
+	bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
 	if err != nil {
 		t.Fatalf("New() = %v", err)
 	}
@@ -560,7 +609,7 @@ func TestResourceBudgetsRejectNegativeUsageAndReportErrors(t *testing.T) {
 		},
 	}
 	host, handle = newHost(t, failing, descriptor)
-	bound, err = binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow})
+	bound, err = binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
 	if err != nil {
 		t.Fatalf("New(failing) = %v", err)
 	}
@@ -585,7 +634,7 @@ func TestResourceBudgetsUseObservedAt(t *testing.T) {
 		},
 	}
 	host, handle := newHost(t, scripted, descriptor)
-	bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow})
+	bound, err := binding.New(binding.Config{Host: host, Model: descriptor.ID, Handle: handle, Now: fixedNow, SessionScope: "quay-test-scope"})
 	if err != nil {
 		t.Fatalf("New() = %v", err)
 	}

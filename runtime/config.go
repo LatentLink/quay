@@ -2,30 +2,38 @@ package runtime
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/LatentLink/quay/engine"
+	"github.com/LatentLink/quay/runtime/kv"
+	"github.com/LatentLink/quay/runtime/measure"
 )
 
 // Config is the host-local runtime configuration. It contains policy values
 // supplied by the composition root, not DICE notional thresholds.
 type Config struct {
-	Environment          string
-	RuntimeVersion       string
-	ParallelSlots        int
-	ContextWindowPerSlot int
-	TruncationPolicy     string
-	PromptCacheMode      engine.PromptCacheMode
+	Environment           string
+	RuntimeVersion        string
+	ParallelSlots         int
+	ContextWindowPerSlot  int
+	TruncationPolicy      string
+	PromptCacheMode       engine.PromptCacheMode
+	Timebase              measure.Timebase
+	KVCheckpointDir       string
+	KVCheckpointRetention int
 }
 
 // DefaultConfig returns safe embedded defaults with no implicit egress or
 // hidden learning.
 func DefaultConfig() Config {
 	return Config{
-		Environment:      "local",
-		RuntimeVersion:   "dev",
-		ParallelSlots:    1,
-		TruncationPolicy: "prefix_keep",
-		PromptCacheMode:  engine.PromptCacheDefault,
+		Environment:           "local",
+		RuntimeVersion:        "dev",
+		ParallelSlots:         1,
+		TruncationPolicy:      "prefix_keep",
+		PromptCacheMode:       engine.PromptCacheDefault,
+		Timebase:              measure.Timebase{ID: "runtime-utc"},
+		KVCheckpointRetention: kv.DefaultRetention,
 	}
 }
 
@@ -45,6 +53,12 @@ func normalizeConfig(c Config) Config {
 	}
 	if c.PromptCacheMode == "" {
 		c.PromptCacheMode = defaults.PromptCacheMode
+	}
+	if c.Timebase.ID == "" {
+		c.Timebase = defaults.Timebase
+	}
+	if c.KVCheckpointRetention == 0 {
+		c.KVCheckpointRetention = defaults.KVCheckpointRetention
 	}
 	return c
 }
@@ -69,6 +83,17 @@ func (c Config) Validate() error {
 	if !c.PromptCacheMode.Valid() {
 		return invalid("config.validate", "prompt_cache_mode", fmt.Sprintf("unknown prompt cache mode %q", c.PromptCacheMode))
 	}
+	switch c.TruncationPolicy {
+	case "prefix_keep", "middle_discard", "priority":
+	default:
+		return invalid("config.validate", "truncation_policy", fmt.Sprintf("unknown truncation policy %q", c.TruncationPolicy))
+	}
+	if err := c.Timebase.Validate(); err != nil {
+		return invalid("config.validate", "timebase", err.Error())
+	}
+	if c.KVCheckpointRetention < 0 {
+		return invalid("config.validate", "kv_checkpoint_retention", "must be non-negative")
+	}
 	return nil
 }
 
@@ -76,16 +101,19 @@ func (c Config) Validate() error {
 // These M1 fields are recorded, not enforced, except for the fixed safety
 // boundary flags; admission/context/cache enforcement lands in later milestones.
 type EffectiveConfig struct {
-	Environment            string
-	RuntimeVersion         string
-	ParallelSlots          int
-	ContextWindowPerSlot   int
-	EffectiveContextTokens int
-	TruncationPolicy       string
-	PromptCacheMode        engine.PromptCacheMode
-	FixedModels            bool
-	HiddenLearning         bool
-	EgressAllowed          bool
+	Environment             string
+	RuntimeVersion          string
+	ParallelSlots           int
+	ContextWindowPerSlot    int
+	EffectiveContextTokens  int
+	TruncationPolicy        string
+	PromptCacheMode         engine.PromptCacheMode
+	Timebase                measure.Timebase
+	KVCheckpointPersistence string
+	KVCheckpointRetention   int
+	FixedModels             bool
+	HiddenLearning          bool
+	EgressAllowed           bool
 }
 
 // Effective normalizes and validates c and computes the effective context
@@ -103,17 +131,24 @@ func (c Config) Effective() (EffectiveConfig, error) {
 		}
 		total = normalized.ParallelSlots * normalized.ContextWindowPerSlot
 	}
+	persistence := "memory"
+	if normalized.KVCheckpointDir != "" {
+		persistence = "disk"
+	}
 	return EffectiveConfig{
-		Environment:            normalized.Environment,
-		RuntimeVersion:         normalized.RuntimeVersion,
-		ParallelSlots:          normalized.ParallelSlots,
-		ContextWindowPerSlot:   normalized.ContextWindowPerSlot,
-		EffectiveContextTokens: total,
-		TruncationPolicy:       normalized.TruncationPolicy,
-		PromptCacheMode:        normalized.PromptCacheMode,
-		FixedModels:            true,
-		HiddenLearning:         false,
-		EgressAllowed:          false,
+		Environment:             normalized.Environment,
+		RuntimeVersion:          normalized.RuntimeVersion,
+		ParallelSlots:           normalized.ParallelSlots,
+		ContextWindowPerSlot:    normalized.ContextWindowPerSlot,
+		EffectiveContextTokens:  total,
+		TruncationPolicy:        normalized.TruncationPolicy,
+		PromptCacheMode:         normalized.PromptCacheMode,
+		Timebase:                normalized.Timebase,
+		KVCheckpointPersistence: persistence,
+		KVCheckpointRetention:   normalized.KVCheckpointRetention,
+		FixedModels:             true,
+		HiddenLearning:          false,
+		EgressAllowed:           false,
 	}, nil
 }
 
@@ -124,5 +159,15 @@ type Option func(*Host)
 func WithConfig(config Config) Option {
 	return func(h *Host) {
 		h.config = config
+	}
+}
+
+// WithClock sets the clock used for runtime session/measurement/diagnostic
+// timestamps. Nil leaves the default time.Now.
+func WithClock(now func() time.Time) Option {
+	return func(h *Host) {
+		if now != nil {
+			h.now = now
+		}
 	}
 }

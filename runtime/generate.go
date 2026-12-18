@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/LatentLink/quay/engine"
+	"github.com/LatentLink/quay/runtime/measure"
 )
 
 // Generate runs a non-streaming generation request through the selected engine
@@ -27,22 +28,45 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (en
 	if err := ensureReady(entry, "generate", request.ModelHandle); err != nil {
 		return engine.GenerationResult{}, err
 	}
+	session, err := h.OpenSession(ctx, SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope})
+	if err != nil {
+		return engine.GenerationResult{}, err
+	}
+	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
+		return engine.GenerationResult{}, err
+	}
+	turnID, err := session.beginStep(request.Session.TurnID)
+	if err != nil {
+		return engine.GenerationResult{}, err
+	}
+	request.Session.TurnID = turnID
 	result, err := entry.adapter.Generate(ctx, request)
 	if err != nil {
-		return engine.GenerationResult{}, engine.MapError("generate", err)
+		mapped := engine.MapError("generate", err)
+		session.finishStep(turnID, outcomeForError(mapped), errorCode(mapped))
+		return engine.GenerationResult{}, mapped
 	}
 	if err := result.Validate(); err != nil {
-		return engine.GenerationResult{}, malformed("generate", "invalid generation result", err)
+		mapped := malformed("generate", "invalid generation result", err)
+		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		return engine.GenerationResult{}, mapped
 	}
 	if result.RequestID != request.RequestID || result.ModelHandle != request.ModelHandle {
-		return engine.GenerationResult{}, malformed("generate", "generation result identity does not match request", nil)
+		mapped := malformed("generate", "generation result identity does not match request", nil)
+		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		return engine.GenerationResult{}, mapped
 	}
 	if result.SessionID != request.Session.SessionID || result.TurnID != request.Session.TurnID {
-		return engine.GenerationResult{}, malformed("generate", "generation result session/turn does not match request", nil)
+		mapped := malformed("generate", "generation result session/turn does not match request", nil)
+		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		return engine.GenerationResult{}, mapped
 	}
 	if result.Stats.Applied.ModelID != entry.descriptor.ID || result.Stats.Applied.ModelVersion != entry.descriptor.Version {
-		return engine.GenerationResult{}, malformed("generate", "generation result model version does not match registered model", nil)
+		mapped := malformed("generate", "generation result model version does not match registered model", nil)
+		session.finishStep(turnID, measure.OutcomeError, errorCode(mapped))
+		return engine.GenerationResult{}, mapped
 	}
+	session.finishStep(turnID, measure.OutcomeCompleted, "")
 	return result, nil
 }
 
@@ -62,11 +86,28 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (engi
 	if err := ensureReady(entry, "stream", request.ModelHandle); err != nil {
 		return nil, err
 	}
-	stream, err := engine.GenerateStream(ctx, entry.adapter, request)
+	session, err := h.OpenSession(ctx, SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope})
 	if err != nil {
 		return nil, err
 	}
-	return newValidatingStream(stream, request), nil
+	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
+		return nil, err
+	}
+	turnID, err := session.beginStep(request.Session.TurnID)
+	if err != nil {
+		return nil, err
+	}
+	request.Session.TurnID = turnID
+	stream, err := engine.GenerateStream(ctx, entry.adapter, request)
+	if err != nil {
+		session.finishStep(turnID, outcomeForError(err), errorCode(err))
+		return nil, err
+	}
+	return &measuredStream{
+		inner:   newValidatingStream(stream, request),
+		session: session,
+		turnID:  turnID,
+	}, nil
 }
 
 // Tokenize tokenizes input through the selected engine adapter.
@@ -140,6 +181,77 @@ func (h *Host) Cancel(ctx context.Context, request engine.CancelRequest) error {
 	return nil
 }
 
+func (s *Session) beginStep(requestedTurnID engine.TurnID) (engine.TurnID, error) {
+	turnID, _, err := s.metrics.Begin(s.ref.SessionID, requestedTurnID)
+	if err != nil {
+		return "", engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "session_measurement", err.Error(), engine.WithCause(err))
+	}
+	return turnID, nil
+}
+
+func (s *Session) finishStep(turnID engine.TurnID, outcome measure.Outcome, code string) {
+	_ = s.metrics.Finish(s.ref.SessionID, turnID, outcome, code)
+}
+
+func outcomeForError(err error) measure.Outcome {
+	if engine.HasCode(err, engine.CodeCanceled) || errors.Is(err, context.Canceled) {
+		return measure.OutcomeCanceled
+	}
+	return measure.OutcomeError
+}
+
+func errorCode(err error) string {
+	if structured, ok := engine.AsError(err); ok {
+		return structured.Code
+	}
+	return ""
+}
+
+type measuredStream struct {
+	inner    engine.Stream
+	session  *Session
+	turnID   engine.TurnID
+	mu       sync.Mutex
+	finished bool
+	terminal bool
+}
+
+func (s *measuredStream) finish(outcome measure.Outcome, code string, terminal bool) {
+	s.mu.Lock()
+	if terminal {
+		s.terminal = true
+	}
+	if s.finished {
+		s.mu.Unlock()
+		return
+	}
+	s.finished = true
+	s.mu.Unlock()
+	s.session.finishStep(s.turnID, outcome, code)
+}
+
+func (s *measuredStream) Next() (engine.StreamFrame, error) {
+	frame, err := s.inner.Next()
+	if err != nil {
+		if !errors.Is(err, io.EOF) {
+			s.finish(outcomeForError(err), errorCode(err), false)
+			return engine.StreamFrame{}, err
+		}
+		s.finish(measure.OutcomeCanceled, engine.CodeCanceled, false)
+		return engine.StreamFrame{}, err
+	}
+	if frame.Kind == engine.StreamFrameTerminal {
+		s.finish(measure.OutcomeCompleted, "", true)
+	}
+	return frame, nil
+}
+
+func (s *measuredStream) Close() error {
+	err := s.inner.Close()
+	s.finish(measure.OutcomeCanceled, engine.CodeCanceled, false)
+	return err
+}
+
 func ensureReady(entry modelEntry, op string, handle engine.ModelHandle) error {
 	if entry.status != ModelStatusReady && entry.status != ModelStatusDegraded {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, op,
@@ -163,34 +275,63 @@ func newValidatingStream(inner engine.Stream, request engine.GenerateRequest) en
 
 func (s *validatingStream) Next() (engine.StreamFrame, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed || s.terminalSeen {
+		s.mu.Unlock()
 		return engine.StreamFrame{}, io.EOF
 	}
+	s.mu.Unlock()
 	frame, err := s.inner.Next()
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			if !s.terminalSeen {
-				s.closed = true
-				_ = s.inner.Close()
-				return engine.StreamFrame{}, malformed("stream", "stream ended without a terminal frame", nil)
+			s.mu.Lock()
+			if s.closed || s.terminalSeen {
+				s.mu.Unlock()
+				return engine.StreamFrame{}, io.EOF
 			}
+			s.closed = true
+			s.mu.Unlock()
+			_ = s.inner.Close()
+			return engine.StreamFrame{}, malformed("stream", "stream ended without a terminal frame", nil)
+		}
+		mapped := engine.MapError("stream", err)
+		s.mu.Lock()
+		closed := s.closed
+		if !closed {
+			s.closed = true
+		}
+		s.mu.Unlock()
+		if !closed {
+			_ = s.inner.Close()
+		}
+		if closed {
 			return engine.StreamFrame{}, io.EOF
 		}
-		return engine.StreamFrame{}, engine.MapError("stream", err)
+		return engine.StreamFrame{}, mapped
 	}
 	if err := frame.Validate(); err != nil {
+		s.mu.Lock()
+		closed := s.closed
 		s.closed = true
-		_ = s.inner.Close()
+		s.mu.Unlock()
+		if !closed {
+			_ = s.inner.Close()
+		}
 		return engine.StreamFrame{}, malformed("stream", "invalid stream frame", err)
+	}
+	s.mu.Lock()
+	if s.closed || s.terminalSeen {
+		s.mu.Unlock()
+		return engine.StreamFrame{}, io.EOF
 	}
 	if frame.RequestID != s.request.RequestID {
 		s.closed = true
+		s.mu.Unlock()
 		_ = s.inner.Close()
 		return engine.StreamFrame{}, malformed("stream", "stream frame request identity does not match request", nil)
 	}
 	if frame.Sequence <= s.lastSequence {
 		s.closed = true
+		s.mu.Unlock()
 		_ = s.inner.Close()
 		return engine.StreamFrame{}, malformed("stream", "stream frame sequence is not strictly increasing", nil)
 	}
@@ -198,6 +339,7 @@ func (s *validatingStream) Next() (engine.StreamFrame, error) {
 	if frame.Kind == engine.StreamFrameTerminal {
 		s.terminalSeen = true
 	}
+	s.mu.Unlock()
 	return frame, nil
 }
 

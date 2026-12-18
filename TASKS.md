@@ -9,44 +9,6 @@
      policy: Do not mark a task complete without its Acceptance and Verification evidence.
      policy: Do not hard-code DICE notional metrics/thresholds, leak evaluator ground truth, claim operational certification, or add live-model/network requirements to core tests. -->
 
-## P2
-
-### Q3.1 — Session/context/KV/memory and observation/shared-artifact substrate
-
-- **ID:** `q3-session-context`
-- **Tags:** m3, runtime, sessions, memory, context
-- **Milestone:** M3
-- **Details:** Implement session/turn IDs and isolation, context assembly/budgeting/truncation/compaction, KV/context handles, prompt/prefix-cache and on-disk KV checkpoint scoping/retention/wipe/quarantine, local memory/context/observation/evidence/shared-plan artifact substrate with provenance/confidence/freshness/visibility/versioning/invalidation/rollback, snapshot/rollback/quarantine/wipe, safe persistence/reconstruct, and Linkport `MemoryStore` wiring; no global truth.
-- **Files:** `runtime/` session/context/KV/memory/artifact subpackages, `adapters/driving/linkport/` memory wiring, tests
-- **Acceptance:** `RT-08`–`RT-13`, `RT-41`, `ENG-04`, `IF-05`; per-agent isolation/no shared KV/prompt-cache/credentials; on-disk KV checkpoint retention/wipe/quarantine tested; no authoritative global team view; negative isolation/no-global-truth and prompt-cache/KV-prefix bleed tests; binding enforces/declares `read`/`write`/`invalidate` in whatever manifest the composition root supplies (other declared ops documented as inert/pending extension).
-- **Verification:** `go test -race ./...`; persistence/snapshot/rollback/isolation tests; `task check`.
-- **Blocked by:** M1 gate
-- **Blocked:** —
-
-### Q3.2 — Inference-step/turn accounting and context consistency diagnostics
-
-- **ID:** `q3-measurement-diagnostics`
-- **Tags:** m3, runtime, observability, diagnostics
-- **Milestone:** M3
-- **Details:** Implement per-session/per-turn inference-step/turn counters/IDs with explicit timebase and lifecycle outcomes; structured context consistency/incompleteness/taint/freshness/conflict diagnostics with provenance/confidence/visibility; expose raw signals for control/evaluation without implementing fusion/consensus policy or global truth.
-- **Files:** `runtime/` measurement/diagnostics packages, tests
-- **Acceptance:** `RT-25`, `RT-37`, `RT-38`; deterministic tests for counters/timebase and stale/conflicting/incomplete/tainted diagnostics; `conformance/dice` `role_coherence_steps` is treated as turn-count proxy, not DICE role-coherence-length measurement; no ground-truth leak; metric constructs not hard-coded.
-- **Verification:** `go test -race ./...`; `task check`.
-- **Blocked by:** M1 gate; `q3-session-context` (session/context hooks)
-- **Blocked:** —
-
-### Q3.3 — Typed open/deep hooks and proxy/representation support
-
-- **ID:** `q3-open-deep-hooks`
-- **Tags:** m3, engine, hooks, open-deep, representation
-- **Milestone:** M3
-- **Details:** Implement typed optional deep-hook contract support (logits/activations/KV inspect/restore/steering/embeddings/multimodal) with shape/position/vocab/dtype/units metadata (including log-probability vs probability scale) and session/turn handles; add optional proxy/representation/other-agent local-modeling artifacts with provenance/confidence/validation metadata; enforce closed/shallow deep refusal and no cross-model transfer assumptions.
-- **Files:** `engine/` hook types, `runtime/` representation/proxy support, tests
-- **Acceptance:** `RT-20`, `RT-25`, `RT-46`, `ENG-04`/`ENG-05`, `IF-10`; structured `DEEP_HOOK_UNAVAILABLE`/negative tests; units/dtype and logprob-vs-probability ambiguity negative test; session handle isolation; no false deep claims; no cross-model transfer guarantee.
-- **Verification:** `go test -race ./...`; hook metadata/session/closed-refusal tests; `task check`.
-- **Blocked by:** M1 gate; `q1-engine-contract`; `q3-session-context`
-- **Blocked:** —
-
 ## P3
 
 ### Q4.1 — Control hooks, guarantee metadata, authority/mode/simulation boundaries

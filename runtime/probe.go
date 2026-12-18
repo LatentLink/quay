@@ -43,6 +43,25 @@ func (h *Host) Probe(ctx context.Context, request engine.ProbeRequest) (engine.P
 			fmt.Sprintf("capability %q is declared as kind %q hook %q, not %q/%q",
 				request.Name, capability.Kind, capability.HookKind, request.Kind, request.HookKind))
 	}
+	if !entry.descriptor.Profile.AllowsDeepHooks() &&
+		(request.Kind.IsDeep() || request.HookKind != "" || capability.Kind.IsDeep() || capability.HookKind != "") {
+		result := engine.ProbeResult{
+			Name:        capability.Name,
+			Kind:        capability.Kind,
+			HookKind:    capability.HookKind,
+			Declared:    capability.Declared,
+			Effective:   engine.AvailabilityUnavailable,
+			Inferred:    false,
+			Evidence:    "runtime profile guard",
+			Reason:      fmt.Sprintf("profile %q does not expose deep hooks", entry.descriptor.Profile),
+			CheckedAt:   h.now().UTC(),
+			Environment: h.config.Environment,
+		}
+		if err := result.Validate(); err != nil {
+			return engine.ProbeResult{}, malformed("probe", "invalid profile-guarded probe result", err)
+		}
+		return result, nil
+	}
 	result, err := entry.adapter.Probe(ctx, request)
 	if err != nil {
 		return engine.ProbeResult{}, engine.MapError("probe", err)
@@ -60,13 +79,6 @@ func (h *Host) Probe(ctx context.Context, request engine.ProbeRequest) (engine.P
 	result.HookKind = capability.HookKind
 	result.Declared = capability.Declared
 
-	if !entry.descriptor.Profile.AllowsDeepHooks() &&
-		(request.Kind.IsDeep() || request.HookKind != "" || capability.Kind.IsDeep() || capability.HookKind != "") {
-		result.Effective = engine.AvailabilityUnavailable
-		result.Inferred = false
-		result.Reason = fmt.Sprintf("profile %q does not expose deep hooks", entry.descriptor.Profile)
-		result.Evidence += "; profile guard"
-	}
 	if result.Inferred && result.Effective == engine.AvailabilityAvailable {
 		result.Effective = engine.AvailabilityDegraded
 		if result.Reason == "" {
@@ -103,6 +115,13 @@ func (h *Host) DeepHook(ctx context.Context, request engine.DeepHookRequest) (en
 		return engine.DeepHookResult{}, engine.NewError(engine.ErrNotFound, engine.CodeNotFound, "deep_hook",
 			fmt.Sprintf("model handle %q is not loaded", request.ModelHandle), engine.WithDetail("handle", string(request.ModelHandle)))
 	}
+	session, err := h.OpenSession(ctx, SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope})
+	if err != nil {
+		return engine.DeepHookResult{}, err
+	}
+	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
+		return engine.DeepHookResult{}, err
+	}
 	if !entry.descriptor.Profile.AllowsDeepHooks() {
 		return engine.DeepHookResult{}, engine.NewDeepHookUnavailableError("deep_hook",
 			fmt.Sprintf("profile %q does not expose deep hooks", entry.descriptor.Profile))
@@ -111,9 +130,31 @@ func (h *Host) DeepHook(ctx context.Context, request engine.DeepHookRequest) (en
 		return engine.DeepHookResult{}, engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "deep_hook",
 			"model is not ready", engine.WithDetail("handle", string(request.ModelHandle)))
 	}
-	if !declaresAvailableHook(entry.descriptor.Capabilities, request.Kind) {
+	if entry.descriptor.ContextWindow > 0 {
+		for i, position := range request.TokenPositions {
+			if position >= entry.descriptor.ContextWindow {
+				return engine.DeepHookResult{}, invalid("deep_hook", fmt.Sprintf("token_positions[%d]", i),
+					fmt.Sprintf("must be smaller than context window %d", entry.descriptor.ContextWindow))
+			}
+		}
+	}
+	capability, ok := availableHookCapability(entry.descriptor.Capabilities, request.Kind)
+	if !ok {
 		return engine.DeepHookResult{}, engine.NewDeepHookUnavailableError("deep_hook",
 			fmt.Sprintf("deep hook %q is not declared available", request.Kind))
+	}
+	probe, err := h.Probe(ctx, engine.ProbeRequest{ModelHandle: request.ModelHandle, Name: capability.Name})
+	if err != nil {
+		return engine.DeepHookResult{}, engine.NewDeepHookUnavailableError("deep_hook",
+			fmt.Sprintf("deep hook %q live probe failed", request.Kind))
+	}
+	if probe.Effective != engine.AvailabilityAvailable {
+		reason := probe.Reason
+		if reason == "" {
+			reason = "capability is not effectively available"
+		}
+		return engine.DeepHookResult{}, engine.NewDeepHookUnavailableError("deep_hook",
+			fmt.Sprintf("deep hook %q is not effectively available: %s", request.Kind, reason))
 	}
 	provider, ok := entry.adapter.(engine.DeepHookProvider)
 	if !ok {
@@ -149,12 +190,12 @@ func findCapability(capabilities []engine.Capability, name string) (engine.Capab
 	return engine.Capability{}, false
 }
 
-func declaresAvailableHook(capabilities []engine.Capability, kind engine.DeepHookKind) bool {
+func availableHookCapability(capabilities []engine.Capability, kind engine.DeepHookKind) (engine.Capability, bool) {
 	capabilityKind := kind.CapabilityKind()
 	for _, capability := range capabilities {
 		if capability.Kind == capabilityKind && capability.HookKind == kind && capability.Declared == engine.AvailabilityAvailable {
-			return true
+			return capability, true
 		}
 	}
-	return false
+	return engine.Capability{}, false
 }

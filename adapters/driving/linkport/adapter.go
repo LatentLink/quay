@@ -20,6 +20,7 @@ var (
 	_ ports.CapabilityProber         = (*Adapter)(nil)
 	_ ports.ResourceLinkTimeProvider = (*Adapter)(nil)
 	_ ports.TrustProvider            = (*Adapter)(nil)
+	_ ports.MemoryStore              = (*Adapter)(nil)
 )
 
 // TrustConfig supplies the runtime/model identity, credential, quarantine, and
@@ -43,6 +44,12 @@ type Config struct {
 	Source      string
 	Version     string
 	Environment string
+	// SessionScope namespaces runtime session state for this endpoint so two
+	// adapters/agents sharing a host cannot collide on caller-supplied session
+	// IDs. MemorySessionID selects the endpoint-level session used by Linkport
+	// MemoryStore operations (Linkport has no per-call session ID there).
+	SessionScope    string
+	MemorySessionID engine.SessionID
 
 	Generation engine.GenerationConfig
 	Cache      engine.CacheRequest
@@ -59,21 +66,23 @@ type Config struct {
 // Adapter implements Linkport's southbound agent, capability, resource/link/
 // time, and trust provider ports over a Quay runtime host.
 type Adapter struct {
-	host        *runtime.Host
-	model       engine.ModelID
-	handle      engine.ModelHandle
-	descriptor  engine.ModelDescriptor
-	now         func() time.Time
-	source      string
-	version     string
-	environment string
-	generation  engine.GenerationConfig
-	cache       engine.CacheRequest
-	linkState   func(context.Context) (contract.LinkState, error)
-	timebase    func(context.Context) (contract.Timebase, error)
-	trust       TrustConfig
-	requestSeq  atomic.Uint64
-	errorSeq    atomic.Uint64
+	host         *runtime.Host
+	model        engine.ModelID
+	handle       engine.ModelHandle
+	descriptor   engine.ModelDescriptor
+	now          func() time.Time
+	source       string
+	version      string
+	environment  string
+	generation   engine.GenerationConfig
+	cache        engine.CacheRequest
+	linkState    func(context.Context) (contract.LinkState, error)
+	timebase     func(context.Context) (contract.Timebase, error)
+	trust        TrustConfig
+	sessionScope string
+	memoryRef    runtime.SessionRef
+	requestSeq   atomic.Uint64
+	errorSeq     atomic.Uint64
 }
 
 // New constructs a Linkport driving adapter. It requires a runtime host, a
@@ -122,20 +131,33 @@ func New(config Config) (*Adapter, error) {
 	if environment == "" {
 		environment = config.Host.EffectiveConfig().Environment
 	}
+	sessionScope := strings.TrimSpace(config.SessionScope)
+	if sessionScope == "" {
+		return nil, errors.New("linkport: session scope is required")
+	}
+	memorySessionID := config.MemorySessionID
+	if memorySessionID == "" {
+		memorySessionID = engine.SessionID("linkport-" + string(config.Model))
+	}
 	adapter := &Adapter{
-		host:        config.Host,
-		model:       config.Model,
-		handle:      config.Handle,
-		descriptor:  descriptor,
-		now:         func() time.Time { return now().UTC() },
-		source:      source,
-		version:     version,
-		environment: environment,
-		generation:  config.Generation,
-		cache:       config.Cache,
-		linkState:   config.LinkState,
-		timebase:    config.Timebase,
-		trust:       cloneTrustConfig(config.Trust),
+		host:         config.Host,
+		model:        config.Model,
+		handle:       config.Handle,
+		descriptor:   descriptor,
+		now:          func() time.Time { return now().UTC() },
+		source:       source,
+		version:      version,
+		environment:  environment,
+		generation:   config.Generation,
+		cache:        config.Cache,
+		linkState:    config.LinkState,
+		timebase:     config.Timebase,
+		trust:        cloneTrustConfig(config.Trust),
+		sessionScope: sessionScope,
+		memoryRef: runtime.SessionRef{
+			SessionID: memorySessionID,
+			Scope:     sessionScope,
+		},
 	}
 	if _, err := adapter.buildTrustEvidence(); err != nil {
 		return nil, fmt.Errorf("linkport: invalid trust config: %w", err)
@@ -166,6 +188,7 @@ func (a *Adapter) Interact(ctx context.Context, request contract.InteractionRequ
 		Session: engine.SessionContext{
 			SessionID:   engine.SessionID(request.SessionID),
 			ContextRefs: contextRefs,
+			MemoryScope: a.sessionScope,
 		},
 		Input:  engine.Input{Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: request.Input}}},
 		Config: a.generation,

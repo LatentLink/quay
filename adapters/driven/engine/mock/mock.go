@@ -75,6 +75,7 @@ type activeRequest struct {
 
 type cacheKey struct {
 	handle  engine.ModelHandle
+	scope   string
 	session engine.SessionID
 }
 
@@ -153,6 +154,10 @@ func (e *Engine) buildDescriptor() engine.ModelDescriptor {
 		add("activations", engine.CapabilityActivations, engine.DeepHookActivations, deepAvailability, deepReason)
 		add("kv_state", engine.CapabilityKVState, engine.DeepHookKVState, deepAvailability, deepReason)
 		add("steering", engine.CapabilitySteering, engine.DeepHookSteering, deepAvailability, deepReason)
+		if profile == engine.ProfileOpenDeep {
+			add("embeddings", engine.CapabilityEmbeddings, engine.DeepHookEmbeddings, deepAvailability, deepReason)
+			add("multimodal", engine.CapabilityMultimodal, engine.DeepHookMultimodal, deepAvailability, deepReason)
+		}
 	}
 	return engine.ModelDescriptor{
 		ID:             engine.ModelID("mock-" + strings.ReplaceAll(string(profile), "_", "-")),
@@ -591,16 +596,42 @@ func (e *Engine) DeepHook(ctx context.Context, request engine.DeepHookRequest) (
 	}
 	units := "raw"
 	scale := "raw"
-	if request.Kind == engine.DeepHookLogits {
+	switch request.Kind {
+	case engine.DeepHookLogits:
 		units = "log_probability"
 		scale = "normalized"
+	case engine.DeepHookEmbeddings:
+		units = "embedding"
+		scale = "raw"
 	}
-	values := make([]float64, len(positions))
-	for i := range values {
-		values[i] = -0.5
+	var values []float64
+	switch request.Operation.Normalized() {
+	case engine.DeepHookApply:
+		if len(request.InputValues) > 0 {
+			values = slices.Clone(request.InputValues)
+		} else if request.Strength != nil {
+			values = make([]float64, len(positions))
+			for i := range values {
+				values[i] = *request.Strength
+			}
+		}
+	default:
+		if len(request.InputValues) > 0 {
+			values = slices.Clone(request.InputValues)
+		}
+	}
+	if len(values) == 0 {
+		values = make([]float64, len(positions))
+		for i := range values {
+			values[i] = -0.5
+		}
+	}
+	shape := []int{len(positions)}
+	if len(request.InputValues) > 0 {
+		shape = []int{len(values)}
 	}
 	metadata := engine.DeepHookMetadata{
-		Shape:      []int{len(positions)},
+		Shape:      shape,
 		Positions:  slices.Clone(positions),
 		VocabSize:  32,
 		TokenIDs:   slices.Clone(positions),
@@ -888,7 +919,7 @@ func (e *Engine) cacheReport(descriptor engine.ModelDescriptor, request engine.G
 	if cacheScope == engine.CacheScopeDisabled || (len(request.Context) == 0 && len(request.Session.ContextRefs) == 0) {
 		return engine.CacheReport{PromptCacheScope: cacheScope}
 	}
-	key := cacheKey{handle: request.ModelHandle, session: request.Session.SessionID}
+	key := cacheKey{handle: request.ModelHandle, scope: request.Session.MemoryScope, session: request.Session.SessionID}
 	e.mu.Lock()
 	previous, seen := e.sessions[key]
 	e.sessions[key] = inputTokens
