@@ -16,7 +16,7 @@ DICE requires no particular runtime wrapper or engine product; this note is engi
 
 **Recommendation:** build the **runtime wrapper first** with a narrow, strong engine-adapter seam and a reference llama.cpp adapter. Keep llama.cpp upstream (do not fork both) unless a required low-level capability cannot be reached through its stable interface; if a fork/patch is required, isolate it as a thin engine adapter and keep the patch set minimal/upstreamable. Provide an optional “bundled” distribution (single binary/package with embedded llama.cpp) for battlefield/edge ease without making the runtime architecture engine-specific.
 
-**Working name proposal:** **Quay** (`latentlink-quay` repository), because a quay is the local landing/serving point at a port; it is short, distinct from the contract/harness, and keeps Linkport boundary clear. Avoid `linkport-runtime` if that implies the runtime is part of Linkport itself.
+**Name:** **Quay** (`github.com/LatentLink/quay` repository), because a quay is the local landing/serving point at a port; it is short, distinct from the contract/harness, and keeps Linkport boundary clear. Avoid `linkport-runtime` if that implies the runtime is part of Linkport itself.
 
 ## Related notes
 

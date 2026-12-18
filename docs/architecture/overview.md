@@ -27,7 +27,7 @@ Linkport is an importable Go module, not a daemon or a mandated microservice arc
 - `contract/`, `ports/`, `endpoint/`, `adapters/`, `domainprofiles/`, `conformance/` are importable packages.
 - `cmd/linkport-conformance` and `cmd/linkport-simulation-demo` are thin composition-root binaries.
 - Linkport has no built-in endpoint daemon, wire protocol, or transport; ADR-0003 keeps it library-first.
-- **Quay depends on Linkport, never the reverse.** Quay provides a Linkport southbound binding (for example `quay/linkportadapter`) implementing `ports.AgentBackend`, `ports.CapabilityProber`, memory/resource/trust/event ports where Quay owns that data.
+- **Quay depends on Linkport, never the reverse.** Quay provides a Linkport southbound binding in `linkportadapter/` (final package path confirmed in the M1 ADR) implementing `ports.AgentBackend`, `ports.CapabilityProber`, memory/resource/trust/event ports where Quay owns that data.
 - During development, pin Linkport by tag/pseudo-version and use a local `go.work`/`replace` only for checkout convenience; do not commit a permanent local replace.
 - **PASO is external to Linkport and Quay.** It owns transport/addressing/neighbor-reachability/routing/forwarding/store-forward/link telemetry and deterministic network test transport; avoid `linkport-paso`/`quay-paso` naming that implies it is part of either product.
 
@@ -50,7 +50,7 @@ Quay runtime
               │
        ┌──────┼─────────────┐
        ▼      ▼             ▼
-  llama.cpp  vLLM/API   closed provider
+  mock engine llama.cpp  closed/API provider
 ```
 
 Recommended default:
@@ -59,6 +59,7 @@ Recommended default:
 - **Host-local Quay service** (optional daemon or local socket service) for shared model weights, GPU/CPU/VRAM/thermal accounting, multiple agent sessions, and crash isolation. This is not a network microservice and must not become a central planner or global truth.
 - **Selective process/service boundaries** only where justified: external policy/authority, simulation/TA3, non-Go agents/engines, PASO transport/overlay, or remote coordination components.
 - **Not microservices by default**: one process per agent at 500→100K simulated agents is operationally wrong; network boundaries add latency and failure modes and risk recreating centralized services. Scale should come from many lightweight sessions/endpoints in worker processes plus host-local runtime sharing. Per-agent cost drivers also include event/audit retention limits and unbounded coordination/control queues, not only model weights.
+- **Composition root owns registration:** the composition root (not the southbound binding or runtime) constructs/validates/registers the `CapabilityManifest`/`ProfileDeclaration` via Linkport `LifecyclePort` and registers Quay-backed service ports via `ServiceRegistryPort`; explicit constructors wire all providers/adapters and no hidden global singletons are used.
 
 ### Component ownership matrix
 
@@ -75,7 +76,10 @@ Recommended default:
 
 ## Related notes
 
+- [Engine and Runtime Interfaces](engine-and-runtime-interfaces.md)
 - [Consensus and state boundaries](consensus-and-state-boundaries.md)
 - [Scenario pipeline](scenario-pipeline.md)
 - [Open/deep scenarios](open-deep-scenarios.md)
+- [Interface requirements](../requirements/interface-requirements.md)
 - [DICE alignment](../program/dice-alignment.md)
+- [DICE coverage matrix](../program/dice-coverage-matrix.md)

@@ -13,16 +13,18 @@ Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport a
 | Area | Purpose | Start here |
 |---|---|---|
 | **Architecture** | Boundaries, composition/deployment, consensus/state boundaries, scenario pipeline, open/deep scenario validation | [Architecture Home](architecture/Home.md) |
-| **Requirements** | Canonical runtime (`RT-*`) and engine (`ENG-*`) requirements | [Requirements Home](requirements/Home.md) |
-| **Program** | DICE properties/alignment and source index | [Program Home](program/Home.md) |
+| **Requirements** | Canonical runtime (`RT-*`), engine (`ENG-*`), and interface (`IF-*`) requirements | [Requirements Home](requirements/Home.md) |
+| **Program** | DICE properties/alignment, DICE coverage matrix, and source index | [Program Home](program/Home.md) |
 | **Reference** | Linkport southbound mapping/gaps and battlefield/transition constraints | [Reference Home](reference/Home.md) |
-| **Planning** | Architecture options, current status, and open questions/decisions | [Planning Home](planning/Home.md) |
+| **Planning** | Architecture options, current status, open questions/decisions, and verification evidence | [Planning Home](planning/Home.md) |
+
+Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.md](../TASKS.md).
 
 ## Recommended paths
 
-- **Runtime implementer:** [Architecture Home](architecture/Home.md) → [Overview and composition](architecture/overview.md) → [Runtime requirements](requirements/runtime-requirements.md) → [Linkport mapping](reference/linkport-mapping.md).
-- **Engine adapter implementer:** [Engine requirements](requirements/engine-requirements.md) → [Runtime requirements](requirements/runtime-requirements.md) → [Linkport mapping](reference/linkport-mapping.md).
-- **Architect / evaluator:** [DICE alignment](program/dice-alignment.md) → [Scenario pipeline](architecture/scenario-pipeline.md) → [Open/deep scenarios](architecture/open-deep-scenarios.md) → [Current status](planning/current-status.md).
+- **Runtime implementer:** [Architecture Home](architecture/Home.md) → [Overview and composition](architecture/overview.md) → [Engine and Runtime Interfaces](architecture/engine-and-runtime-interfaces.md) → [Runtime requirements](requirements/runtime-requirements.md) → [Linkport mapping](reference/linkport-mapping.md).
+- **Engine adapter implementer:** [Engine requirements](requirements/engine-requirements.md) → [Interface requirements](requirements/interface-requirements.md) → [Engine and Runtime Interfaces](architecture/engine-and-runtime-interfaces.md) → [Linkport mapping](reference/linkport-mapping.md).
+- **Architect / evaluator:** [DICE alignment](program/dice-alignment.md) → [DICE coverage matrix](program/dice-coverage-matrix.md) → [Scenario pipeline](architecture/scenario-pipeline.md) → [Open/deep scenarios](architecture/open-deep-scenarios.md) → [Roadmap](../ROADMAP.md).
 
 ## Status labels
 

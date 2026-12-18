@@ -10,8 +10,9 @@ Canonical Quay runtime and engine requirement sets. Part of the [Quay documentat
 
 ## Contents
 
-- [Runtime requirements](runtime-requirements.md) — canonical `RT-01`–`RT-36` requirements by area
-- [Engine requirements](engine-requirements.md) — canonical `ENG-01`–`ENG-14` requirements
+- [Runtime requirements](runtime-requirements.md) — canonical `RT-01`–`RT-47` requirements by area, including DICE observability/role/containment/reproducibility requirements
+- [Engine requirements](engine-requirements.md) — canonical `ENG-01`–`ENG-15` requirements
+- [Interface requirements](interface-requirements.md) — canonical `IF-01`–`IF-16` requirements for Linkport binding, engine adapter, deep hooks, control/guarantee, telemetry, resources, simulation, authority, versioning, conformance, P2P, and deployment boundaries
 
 ## Related
 

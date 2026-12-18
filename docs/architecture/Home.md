@@ -11,6 +11,7 @@ Quay runtime/engine boundaries, composition with Linkport, state/coordination bo
 ## Contents
 
 - [Overview and composition](overview.md) — terms/boundaries, DICE local-adaptor vs Linkport plugs, composition/deployment shape, ownership matrix, deployment defaults
+- [Engine and Runtime Interfaces](engine-and-runtime-interfaces.md) — Linkport southbound binding, Quay-owned engine adapter contract, deep hooks, control/guarantee, telemetry, simulation/authority boundaries, conformance
 - [Consensus and state boundaries](consensus-and-state-boundaries.md) — consensus ownership, capability-state discovery, no authoritative global team-view memory
 - [Scenario pipeline](scenario-pipeline.md) — shared open/deep pipeline, coordination plug demultiplex, Quay/Linkport invariants
 - [Open/deep scenarios](open-deep-scenarios.md) — scenarios 1–3 from the Quay/Linkport perspective, ownership/status, Quay-relevant edge cases
