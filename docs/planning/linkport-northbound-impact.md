@@ -6,7 +6,7 @@ tags: [quay, linkport, planning, audit, remediation, contracts]
 
 # Linkport Northbound Impact Assessment
 
-Assessment of the post-M6 frontier audit findings against Linkport's **northbound** contract/ports/endpoint behavior (the separate Linkport repository, pinned in Quay `go.mod` at `v0.0.0-20261217223225-1d1598e71db9`). The goal is to separate:
+Assessment of the post-M6 frontier audit findings against Linkport's **northbound** contract/ports/endpoint behavior (the separate Linkport repository, pinned in Quay `go.mod` at `v0.0.0-20261218153052-9533559aafb6`). The goal is to separate:
 
 1. fixes that stay Quay-local and need **no** Linkport northbound change;
 2. Linkport northbound **candidate amendments** needed for seamless integration;

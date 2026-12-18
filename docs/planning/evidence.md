@@ -215,6 +215,19 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Linked from architecture/planning Home, external component map, and external gaps registry.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (62 Markdown files + 7 checker tests).
 
+
+## 2026-12-18 — Frontier validation of external repo proposals and corrections
+
+- Read-only frontier audit verdict: **CONDITIONAL** before corrections; proposal boundary discipline/DICE preservation largely sound, but blocked on provider wire protocol/v1 embedded-only, PASO v0/bridge gaps, node-manifest/descriptor mismatch, and work-order prerequisites.
+- Corrections applied across [edge-device-composition.md](../architecture/edge-device-composition.md), [external-repos/Home.md](external-repos/Home.md), all seed docs, [external-component-map.md](external-component-map.md), and [external-deployment-gaps.md](external-deployment-gaps.md):
+  - v1 provider modes are embedded/in-process only; sidecar/remote require Order-0 provider protocol/ADR. Corrected control-apply (Quay binding method not port), trust signals (host-local Quay methods; binding emits TrustProvider northbound), runtime telemetry (`Host.Telemetry()` poll-only; endpoint EventSink export; runtime export seam pending), and Quay seam limits (host secret boundary, immutable runtime config, no pluggable KV store).
+  - Added expanded Order-0 contract decisions: Linkport rogue signal/single drainer/peer identity/control-apply/runtime telemetry/deep-hook/provider protocol; Quay model-artifact OQ-26 + adapter-derived descriptors; PASO v0 transport + P2P-22/23/24 bridge gaps + egress gate. Muster consumes Linkport CoordinationPort through endpoint; Convoy owns single drainer and egress gate; deferred PASO-dependent paths.
+  - Rewrote node manifest sketch with `models[]`/`agents[]`, complete runtime mapping, explicit engine `subprocess`/`http_external` mode, required descriptor fields, adapter-validated descriptors; clarified literal single binary vs bundle/OCI with out-of-process llama-server; removed non-existent `quay validate/run` claim.
+  - Hugging Face/Drydock: pinned revision/index/shard verification, pinned Python `convert_hf_to_gguf` + `llama-quantize` toolchain/architecture limits, template/tokenizer derived from produced artifact, prefer existing GGUF, native vs export runtime distinction, text-only v1, no fine-tuning Q24/Q25, DICE simulation-only/device-profile caveat, non-latest closed models note.
+  - Added `LatentLink/lookout` repo/seed doc for DICE 06 detection/monitoring/emergence/drift/conflict guards; assigned shared-plan/context sync to Muster, guarantee schema to Helm, scale simulation runtime to Sandtable, role evolution/representations to Helm, analytic/hybrid substrates to Muster; clarified Convoy/Bollard/Keyring/Vouch/Beacon/Sandtable/Chart/Sounding/Conduit ownership and duplicate avoidance; fixed stale pin and reproducibility/teaming notes.
+  - Defer Sandtable/Bridge start and narrow Keyring/Keel/Governor/Bollard v1 scopes until seams are decided; sandbox/extras stay optional.
+- Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (63 Markdown files + 7 checker tests).
+
 ## Related notes
 
 - [Current status](current-status.md)

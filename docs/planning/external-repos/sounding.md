@@ -9,16 +9,18 @@ tags: [latentlink, sounding, seed, deep-hooks, activations, steering, llm, extra
 **Suggested repo:** `LatentLink/sounding` · **standalone entrypoint:** `cmd/sounding`  
 **Tagline:** Optional deep-hook protocol/reference bridge exposing open-weight logits, activations, KV state, embeddings, and steering to Helm/Linkport integrations.
 
+**DICE relationship:** Generic productization/extra (optional open-weight deep-hook bridge); not required for DICE baseline or closed models. v1 must choose direction: engine adapter/deep bridge vs local toolkit; `engine.DeepHookProvider` is implemented by engine adapters, Linkport has no typed northbound deep-hook port yet, and embedded Helm already uses `Host.DeepHook`/engine provider.
+
 > Seed doc to move into `sounding/docs/Home.md` (or `docs/overview.md`) when the repo is created; rewrite cross-repo references to that repo's documentation vault.
 
-## DICE role / stack
+## DICE relationship / stack
 
 `04`/`05` optional deep-hook extension; bridges open-weight model internals to control/experimentation.
 
 ## Mission
 
-- Provide a clean local protocol/reference bridge for open-weight model internals: logits/logprobs, activations, embeddings, KV inspect/restore, steering apply/inspect with shape/dtype/units/session/turn metadata and session isolation.
-- Bridge to Quay `engine.DeepHookProvider` embedded or optional Linkport typed deep-hook port when a northbound TA2 lever is required.
+- Provide a local deep-hook protocol/reference bridge/toolkit for open-weight model internals: logits/logprobs, activations, embeddings, KV inspect/restore, steering apply/inspect with shape/dtype/units/session/turn metadata and session isolation.
+- v1 choice: implement as an engine-side `DeepHookBridge`/adapter companion (or local toolkit) used by embedded Helm via Quay `Host.DeepHook`/engine `DeepHookProvider`. A northbound Linkport typed deep-hook port remains an Order-0 decision and is not claimed today.
 
 ## Non-goals / boundaries
 
@@ -27,8 +29,8 @@ tags: [latentlink, sounding, seed, deep-hooks, activations, steering, llm, extra
 
 ## Integration points
 
-- Quay `engine.DeepHook` contract and optional llama.cpp/custom engine deep bridge; Helm for role vectors/steering; Linkport optional typed deep-hook port; Sandtable for evaluation; Sounding `cmd/sounding` optional local sidecar/gateway.
-- For local IPC/binary tensors prefer Unix socket/gRPC/shared memory; avoid JSON/HTTP for large tensors.
+- Quay `engine.DeepHookProvider` contract and optional llama.cpp/custom engine `DeepHookBridge`; embedded Helm uses `Host.DeepHook` (no northbound port exists yet); optional Linkport typed deep-hook port only after Order-0 decision; Sandtable for evaluation; Sounding `cmd/sounding` optional local toolkit/bridge.
+- For local IPC/binary tensors prefer Unix socket/gRPC/shared memory; avoid JSON/HTTP for large tensors; online per-token vs pre-generation steering semantics must be decided with Helm/Quay.
 
 ## Concerns
 
@@ -44,6 +46,6 @@ tags: [latentlink, sounding, seed, deep-hooks, activations, steering, llm, extra
 
 ## Initial work items / acceptance
 
-- Decide deep-hook transport/semantics (pre-generation vs online per-token) with Quay/Helm; define binary tensor metadata framing/limits.
-- Implement local sidecar for an open-weight engine (llama.cpp bridge/custom runtime) with session-scoped activation/logit/steering/KV inspection.
+- Decide direction (engine adapter/bridge vs local toolkit) and deep-hook transport/semantics (pre-generation vs online per-token) with Quay/Helm; define binary tensor metadata framing/limits.
+- Implement local engine-side bridge/toolkit for an open-weight engine (llama.cpp bridge/custom runtime) with session-scoped activation/logit/steering/KV inspection.
 - Add conformance/negative tests for session isolation, shape/unit/dtype validation, closed-model refusal, and sandbox/permission boundaries.

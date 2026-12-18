@@ -9,9 +9,11 @@ tags: [latentlink, mandate, seed, dice, authority, policy, roe, mode, leases]
 **Suggested repo:** `LatentLink/mandate` · **standalone entrypoint:** `cmd/mandate`  
 **Tagline:** External authority/policy/constraint/mode decisions and authorization leases for effectful actions in disconnected or connected deployments.
 
+**DICE relationship:** DICE `08`/`06` external responsibility (human mission/authority/policy/ROE/constraints/modes/leases). v1 is embedded/in-process through Linkport ports; remote/sidecar provider mode requires a versioned provider protocol decision.
+
 > Seed doc to move into `mandate/docs/Home.md` (or `docs/overview.md`) when the repo is created; rewrite cross-repo references to that repo's documentation vault.
 
-## DICE role / stack
+## DICE relationship / stack
 
 `08` (human mission/authority/oversight), with `06` resilience/policy enforcement; gates `04`/`05`/`02` effectful operations through Linkport ports.
 
@@ -28,8 +30,8 @@ tags: [latentlink, mandate, seed, dice, authority, policy, roe, mode, leases]
 
 ## Integration points
 
-- Linkport `AuthorityPort`, `AuthorityGatePort`, `ConstraintEvaluator`, `ModePort` and endpoint gates; composition wiring; Quay never decides policy; Bridge console can submit/query missions/overrides; Vouch supplies trust evidence; PASO carries leases/decisions when disconnected.
-- `cmd/mandate` standalone; reusable policy/lease packages.
+- Linkport `AuthorityPort`, `AuthorityGatePort`, `ConstraintEvaluator`, `ModePort` and endpoint gates (in-process Go interfaces); composition wiring; Quay never decides policy; Bridge console can submit/query missions/overrides; Vouch supplies trust evidence; PASO carries leases/decisions when disconnected (after PASO v0/bridge decisions).
+- `cmd/mandate` standalone; reusable policy/lease packages; v1 embedded adapter; sidecar/remote deferred until provider protocol decision.
 
 ## Concerns
 

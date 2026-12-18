@@ -9,9 +9,11 @@ tags: [latentlink, curtain, seed, evaluator, ground-truth, isolation, extra]
 **Suggested repo:** `LatentLink/curtain` · **standalone entrypoint:** `cmd/curtain`  
 **Tagline:** Optional dedicated evaluator-only channel/isolation mechanism separating TA3 ground truth and evaluation traffic from agent-visible paths.
 
+**DICE relationship:** Generic productization/extra (optional evaluator-only channel mechanism); ground-truth separation itself is a cross-cutting DICE requirement. v1 must not assume a remote channel protocol exists; Linkport visibility/Quay AgentSession boundaries remain primary until a channel contract is decided.
+
 > Seed doc to move into `curtain/docs/Home.md` (or `docs/overview.md`) when the repo is created; rewrite cross-repo references to that repo's documentation vault.
 
-## DICE role / stack
+## DICE relationship / stack
 
 `07`/`09` separation mechanism; optional contract/port extension; supports Sandtable/TA3 evaluator.
 
@@ -27,8 +29,8 @@ tags: [latentlink, curtain, seed, evaluator, ground-truth, isolation, extra]
 
 ## Integration points
 
-- Linkport contract/port extension if a true dedicated channel is chosen; Quay `AgentSession`/visibility boundaries and evaluator-only audit/telemetry surfaces; Sandtable ground-truth store/evaluator; Beacon audit; PASO transport if remote.
-- `cmd/curtain` optional evaluator gateway; reusable channel/auth package.
+- Linkport contract/port extension if a true dedicated channel is chosen; Quay `AgentSession`/visibility boundaries and evaluator-only audit/telemetry surfaces; Sandtable ground-truth store/evaluator; Beacon audit; PASO transport only after v0.
+- `cmd/curtain` optional evaluator gateway/local authenticated channel; remote channel deferred pending contract decision; reusable channel/auth package.
 
 ## Concerns
 

@@ -8,7 +8,7 @@ tags: [quay, planning, external, repositories, seed, latentlink]
 
 Prepared seed documents for each external/standalone LatentLink repository recommended in [External Component and Repository Map](../external-component-map.md) and [External and Deployment Gaps](../external-deployment-gaps.md). Each file is written to be copied into its future repo's `docs/` vault (`<repo>/docs/Home.md` or `docs/overview.md`), then links rewritten to that repo's own docs.
 
-Design guidance for the single-binary/node-config/Hugging Face edge-device direction is in [Edge Device Composition](../../architecture/edge-device-composition.md).
+Design guidance for the single-entrypoint/node-config/Hugging Face edge-device direction is in [Edge Device Composition](../../architecture/edge-device-composition.md). Frontier validation of these proposals (conditional before corrections) identified the Order-0 contract decisions and v1 embedded-only/provider/PASO/HF constraints reflected below.
 
 ## Migration convention
 
@@ -16,41 +16,40 @@ Design guidance for the single-binary/node-config/Hugging Face edge-device direc
 - Rewrite references to Quay/Linkport/PASO docs to public URLs or repo-relative links in the new vault.
 - Keep Quay as runtime/engine core, Linkport as contract/endpoint core, PASO as transport core; each external repo owns its own `cmd/<repo>` and reusable packages.
 - Do not move external algorithms/services into Quay/Linkport/PASO core packages.
+- Each seed doc states its **DICE relationship** (DICE-required external / deployment-operator / productization extra) and v1 integration constraints.
 
 ## Recommended work order
 
-| Order | Repo | Why / dependency | Parallel notes |
+| Order | Repo(s) | Why / dependency | Notes / prerequisites |
 |---|---|---|---|
-| 0 | Existing Quay/Linkport/PASO contracts | Finalize DICE-derived inference-engine requirements (open/closed/deep access, model formats), node-config/provider interfaces, and Hugging Face model descriptor path before building consumers. | Keep core boundaries; no new repo required yet. |
-| 1 | [`drydock`](drydock.md) | Hugging Face model on-ramp is the first concrete user need: pin/fetch/verify/config/tokenizer/convert/cache/descriptor. Everything model-centric depends on resolved artifacts/descriptors. | Start `beacon` in parallel if desired; use fixtures/offline cache tests. |
-| 2 | [`convoy`](convoy.md) | Build the walking single-binary/node-config vertical slice early: `hf://`/Drydock → Quay model load → Linkport endpoint → config validation/run. Proves the device UX and provider modes before adding algorithms. | Minimal skeleton; complete after providers mature. |
-| 3 | [`beacon`](beacon.md) | Early observability/audit sink makes every later component debuggable and provides after-action/eval data. | Can start alongside drydock/convoy. |
-| 4 | [`mandate`](mandate.md) + [`vouch`](vouch.md) | Authority/policy/leases and trust/revocation/quarantine are needed before autonomous/effectful edge operation or untrusted peer integration. | Work as a security/authority pair; integrate with Linkport gates and Convoy config. |
-| 5 | [`muster`](muster.md) + [`helm`](helm.md) | DICE TA1+TA2 are intended to be integrated/co-designed (Q30/Q61); coordination expectations and local control guarantees must align. Build the autonomy pair together. | Parallel pair; integrate through Linkport ports/Quay binding and Beacon. |
-| 6 | [`sandtable`](sandtable.md) | Evaluate the collective and ground-truth separation once a minimal Muster/Helm loop runs; can start scenario/fixture work earlier. | Integrate Linkport/Quay/PASO; add evaluator channel `curtain` only if needed. |
-| 7 | [`bridge`](bridge.md) | Human mission/oversight UI and optional approval/notification workflow after core APIs stabilize. | Can start CLI/API integration earlier; validate offline/DDIL UX. |
-| 8 | Deployment hardening: [`keyring`](keyring.md), [`keel`](keel.md), [`governor`](governor.md), [`bollard`](bollard.md) | Device/field hardening: secrets, encrypted storage/retention, thermal/VRAM/eviction policy, optional node service/supervisor. `keyring`/`keel` before field/secure deployments; `governor` before constrained drone/edge targets; `bollard` if a long-running service wrapper is needed. | Parallelizable; sequence by target device urgency. |
-| 9 | Optional/extras: [`sounding`](sounding.md), [`curtain`](curtain.md), [`chart`](chart.md), [`conduit`](conduit.md) | Only on concrete triggers: open-weight deep steering, dedicated evaluator channel, cross-product schema needs, direct P2P service streaming. | Do not let extras block core node vertical slice. |
+| 0 | Existing Quay/Linkport/PASO contracts (no new repo) | **Blocking contract decisions before consumers depend on them:** Linkport decisions for rogue failure-signal type; coordination inbox/outbox + single-serialized-drainer convention; peer-identity↔payload binding; control-apply/control-result northbound path (or embedded-only decision); runtime-telemetry export seam (or embedded poller); typed deep-hook port (or embedded-only decision); provider wire protocol if sidecar/remote is ever wanted. Quay ADR for model-artifact spec (OQ-26) + descriptors stay adapter-derived. PASO v0 scope: transport + identity binding (P2P-22) + single drainer (P2P-23) + quarantine=no-egress (P2P-24) + Linkport bridge. | **v1 is embedded-provider-only**; linkport ports are in-process Go interfaces, not RPC. Muster consumes CoordinationPort through the Linkport endpoint; Convoy owns the single coordination drainer loop and egress gate. PASO currently docs/planning only. |
+| 1 | [`drydock`](drydock.md) + [`convoy`](convoy.md) | Vertical laptop slice: HF source → Drydock pin/fetch/verify/convert/cache → Quay/Linkport + llama.cpp on a prepared model → Convoy node manifest validate/run. Drydock first; Convoy skeleton can build alongside against fixtures. | Text-only v1, embedded providers, no PASO, explicit engine mode (`http_external`/`subprocess`), offline prepare/run split; literal single binary requires in-process engine — otherwise package bundle/OCI (Convoy + llama-server + model + config). |
+| 2 | [`beacon`](beacon.md) | Observability/audit sink early so subsequent components are testable and after-action/eval data exists. | After runtime-telemetry export seam decision; v1 may be embedded poller + endpoint `EventSink` export; metric definitions stay in Sandtable. |
+| 3 | [`mandate`](mandate.md), [`vouch`](vouch.md), [`lookout`](lookout.md) | Authority/policy/leases, trust/revocation/quarantine, and failure/compromise/rogue + emergence/drift/entropy monitoring are needed before autonomous/effectful operation and untrusted peers. | Embedded v1; Vouch pushes trust signals into Quay scope (Quay enforces atomicity/skew/recovery guards); remote provider protocols deferred; Lookout consumes Linkport/Quay/Beacon signals and emits failure/trust/control evidence. |
+| 4 | [`muster`](muster.md) + [`helm`](helm.md) | DICE TA1+TA2 are intended to be integrated/co-designed (Q30/Q61); build coordination + local control as a paired track against in-process plugs/fake peers and a single drainer. | Guarantee-contract schema owned by Helm `guarantee/`; Muster consumes `CoordinationPort` through Linkport endpoint; shared-plan/context sync schema owned by Muster with Linkport/Quay local state; analytic/hybrid substrates via Muster/Linkport backends. |
+| 5 | [`sandtable`](sandtable.md) + [`bridge`](bridge.md) (deferred start) | Evaluation and human oversight after PASO v0/scale runtime/control-authority UX prerequisites; fixture/scenario and CLI/API integration work can start earlier. | Sandtable owns scalable simulation runtime/worker pool/testbed and ground truth; DICE Q50 inference-step horizons, `runtime.CompareReproBundles`, TA3 teaming constraints; Bridge UI/API with operator auth/audit/offline queue. |
+| 6 | Deployment hardening: [`keyring`](keyring.md), [`keel`](keel.md), [`governor`](governor.md), [`bollard`](bollard.md) | Narrow v1 scopes until Quay seams exist: Keyring host-level secrets/refs (per-agent injection needs Quay scope seam); Keel filesystem/block encryption preserving Quay cache/quarantine invariants; Governor via lifecycle/resource reports (runtime config immutable); Bollard OS/service/IPC/auth wrapper (Convoy owns config/schema/wiring/packaging). | Sequence by target device urgency; no duplicate config/provider ownership. |
+| 7 | Optional/extras: [`sounding`](sounding.md), [`curtain`](curtain.md), [`chart`](chart.md), [`conduit`](conduit.md) | Only on concrete triggers: deep hooks (engine adapter vs northbound port vs local toolkit decision), dedicated evaluator channel, cross-product schemas, direct P2P service streaming (needs service-frame + incremental stream contracts). | Do not block core vertical slice; extras stay non-DICE/optional. |
 
 ## Repo seed docs
 
-| Repo | Seed doc | Primary category |
+| Repo | Seed doc | DICE relationship / category |
 |---|---|---|
-| `LatentLink/drydock` | [`drydock.md`](drydock.md) | Model supply chain / Hugging Face on-ramp |
-| `LatentLink/convoy` | [`convoy.md`](convoy.md) | Single-binary launcher / node config |
-| `LatentLink/beacon` | [`beacon.md`](beacon.md) | Telemetry/audit/repro export |
-| `LatentLink/mandate` | [`mandate.md`](mandate.md) | Authority/policy/ROE/leases |
-| `LatentLink/vouch` | [`vouch.md`](vouch.md) | Trust/revocation/quarantine/attestation |
-| `LatentLink/muster` | [`muster.md`](muster.md) | TA1 coordination/planning/consensus |
-| `LatentLink/helm` | [`helm.md`](helm.md) | TA2 local controller/role coherence |
-| `LatentLink/sandtable` | [`sandtable.md`](sandtable.md) | TA3 simulation/evaluation/ground truth |
-| `LatentLink/bridge` | [`bridge.md`](bridge.md) | Human mission/oversight UI |
-| `LatentLink/keyring` | [`keyring.md`](keyring.md) | Per-agent credential broker |
-| `LatentLink/keel` | [`keel.md`](keel.md) | Data-at-rest/retention policy |
-| `LatentLink/governor` | [`governor.md`](governor.md) | Device resource/thermal/VRAM policy |
-| `LatentLink/bollard` | [`bollard.md`](bollard.md) | Optional node service/supervisor |
-| `LatentLink/sounding` | [`sounding.md`](sounding.md) | Optional deep-hook bridge |
-| `LatentLink/curtain` | [`curtain.md`](curtain.md) | Optional evaluator-only channel |
-| `LatentLink/chart` | [`chart.md`](chart.md) | Optional cross-product schemas |
-| `LatentLink/conduit` | [`conduit.md`](conduit.md) | Optional P2P service-port streaming |
-
+| `LatentLink/drydock` | [`drydock.md`](drydock.md) | Deployment/productization extra (HF on-ramp; not a DICE mandate) |
+| `LatentLink/convoy` | [`convoy.md`](convoy.md) | Deployment/composition launcher |
+| `LatentLink/beacon` | [`beacon.md`](beacon.md) | DICE `09` external telemetry/audit/repro export sink |
+| `LatentLink/mandate` | [`mandate.md`](mandate.md) | DICE `08`/`06` external authority/policy/leases |
+| `LatentLink/vouch` | [`vouch.md`](vouch.md) | DICE `06`/`09` external trust/revocation (attestation extra/BAA) |
+| `LatentLink/lookout` | [`lookout.md`](lookout.md) | DICE `06` external failure/compromise/rogue/emergence monitoring |
+| `LatentLink/muster` | [`muster.md`](muster.md) | DICE `02` external TA1 coordination/planning/consensus |
+| `LatentLink/helm` | [`helm.md`](helm.md) | DICE `05`/`12` external TA2 local controller |
+| `LatentLink/sandtable` | [`sandtable.md`](sandtable.md) | DICE `07` external TA3 simulation/evaluation/ground truth |
+| `LatentLink/bridge` | [`bridge.md`](bridge.md) | DICE `08` external human mission/oversight UI |
+| `LatentLink/keyring` | [`keyring.md`](keyring.md) | Deployment/operator credentials |
+| `LatentLink/keel` | [`keel.md`](keel.md) | Deployment/operator data-at-rest/retention |
+| `LatentLink/governor` | [`governor.md`](governor.md) | Deployment/operator device resource policy |
+| `LatentLink/bollard` | [`bollard.md`](bollard.md) | Deployment/operator node service wrapper |
+| `LatentLink/sounding` | [`sounding.md`](sounding.md) | Generic productization/extra |
+| `LatentLink/curtain` | [`curtain.md`](curtain.md) | Generic productization/extra |
+| `LatentLink/chart` | [`chart.md`](chart.md) | Generic productization/extra |
+| `LatentLink/conduit` | [`conduit.md`](conduit.md) | Generic productization/extra |

@@ -9,26 +9,28 @@ tags: [latentlink, bollard, seed, deployment, service, ipc, auth, supervision]
 **Suggested repo:** `LatentLink/bollard` · **standalone entrypoint:** `cmd/bollard`  
 **Tagline:** Optional deployment/service wrapper around Quay composition for headless edge nodes: lifecycle, local IPC/auth, supervision, and operational hardening.
 
+**DICE relationship:** Deployment/operator responsibility (optional OS service/daemon wrapper); not a DICE core runtime function. Distinct from Convoy: Convoy owns node-manifest schema, provider wiring, packaging and top-level supervision; Bollard only provides optional OS-level service/daemon/IPC/auth/restart/log-redaction hardening around a composition.
+
 > Seed doc to move into `bollard/docs/Home.md` (or `docs/overview.md`) when the repo is created; rewrite cross-repo references to that repo's documentation vault.
 
-## DICE role / stack
+## DICE relationship / stack
 
 Deployment/composition root around `00`/`06`/`09`; not a DICE stack core function.
 
 ## Mission
 
-- Provide optional long-running node service/supervisor wrapper around Quay/Linkport/PASO composition(s) with local IPC/Unix socket/loopback security, config loading, auth, lifecycle/restart, health, log redaction/rotation, and process supervision.
-- Be usable standalone or launched by Convoy; keep business logic/algorithms in other components.
+- Provide optional long-running node service/daemon wrapper around a supplied Quay/Linkport/PASO composition with local IPC/Unix socket/loopback security, daemonization, auth, OS service lifecycle/restart, health, log redaction/rotation.
+- Be usable standalone or invoked by Convoy as a service mode; **do not own node-manifest schema/provider wiring/packaging** (Convoy owns those), keep business logic/algorithms in other components.
 
 ## Non-goals / boundaries
 
-- No policy/coordination/control algorithms, no inference engine implementation, no model registry, no human UI, no network-bound service without separate security plan/ADR.
+- No policy/coordination/control algorithms, no inference engine implementation, no model registry, no human UI, no config-schema/provider-wiring/packaging ownership (Convoy), no network-bound service without separate security plan/ADR.
 - Quay `cmd/quay` stays a thin no-listener CLI; Bollard is optional deployment hardening.
 
 ## Integration points
 
-- Quay `composition`/`cmd/quay`/runtime public facade; Linkport endpoint; PASO daemon; Convoy provider `mode: sidecar`; Keyring/Keel/Governor; Beacon logs/metrics; Mandate auth maybe.
-- `cmd/bollard` standalone service wrapper; reusable supervisor/IPC/server packages.
+- Quay `composition`/`cmd/quay`/runtime public facade; Linkport endpoint; PASO daemon after v0; invoked by Convoy as service mode (not a general provider-protocol sidecar); Keyring/Keel/Governor; Beacon logs/metrics; Mandate auth maybe.
+- `cmd/bollard` standalone service wrapper; reusable daemon/IPC/server packages; no duplicate node manifest/provider orchestration.
 
 ## Concerns
 
@@ -45,5 +47,5 @@ Deployment/composition root around `00`/`06`/`09`; not a DICE stack core functio
 ## Initial work items / acceptance
 
 - Decide local IPC/transport/auth policy and write security plan/ADR before network exposure.
-- Implement config load/validate, process/service lifecycle, health, signal/shutdown, and loopback/Unix socket API around Quay composition.
-- Add log redaction/rotation, resource limits, crash restart policy, and Convoy sidecar integration tests.
+- Implement OS service lifecycle, health, signal/shutdown, daemonization, and loopback/Unix socket API around a supplied composition (config validation delegated to Convoy or minimal bind flags).
+- Add log redaction/rotation, resource limits, crash restart policy, and Convoy service-mode integration tests.

@@ -7,32 +7,36 @@ tags: [latentlink, drydock, seed, huggingface, safetensors, model-registry, supp
 # Drydock — Model Registry and Hugging Face On-Ramp
 
 **Suggested repo:** `LatentLink/drydock` · **standalone entrypoint:** `cmd/drydock`  
-**Tagline:** Local model artifact registry and Hugging Face preparation pipeline: pin, fetch, verify, convert, cache, and emit Quay model descriptors.
+**Tagline:** Local model artifact registry and Hugging Face preparation pipeline: pin, fetch, verify, convert, cache, and emit Drydock model-artifact specs + resolved local artifacts.
+
+**DICE relationship:** Deployment/productization extra (Hugging Face model on-ramp); not a DICE mandate — Q79 assigns agent/model provisioning to TA3 and Q95 fixes underlying models.
 
 > Seed doc to move into `drydock/docs/Home.md` (or `docs/overview.md`) when the repo is created; rewrite cross-repo references to that repo's documentation vault.
 
-## DICE role / stack
+## DICE relationship / stack
 
-`00`/`04`/`09` model supply chain and deployment; supplies Quay engine adapters and Convoy configs.
+Deployment/productization extra around `00`/`04`/`09` model supply chain; not a DICE mandate. Q79 assigns agent/model provisioning to the TA3 performer; Q95 fixes underlying models. Supplies model-artifact specs/resolved artifacts to Convoy/Quay engine adapters.
 
 ## Mission
 
-- Resolve Hugging Face model references/revisions (and local mirrors), fetch/cache safely, verify hashes/signatures/licenses, select variants, convert/quantize to runtime formats (e.g. safetensors→GGUF for llama.cpp), and emit Quay-compatible model descriptors/artifact paths.
-- Support offline/DTN/air-gapped preparation bundles, local caches, rollback/retention, and direct-safetensors runtimes where supported.
+- Resolve Hugging Face model references/revisions (and local mirrors), pin revisions, validate `model.safetensors.index.json`/per-shard hashes and sizes, fetch/cache safely, verify licenses/signatures where available, select variants, and convert/quantize to runtime formats (e.g. `.safetensors` → GGUF for llama.cpp via pinned `convert_hf_to_gguf.py` dependencies + pinned `llama-quantize`).
+- Prefer existing verified GGUF/quantized HF repos when available; support offline/DTN/air-gapped preparation bundles, local caches, gated-repo/LFS/Xet token handling, resume/disk quotas, rollback/retention, and direct-safetensors runtimes where a runtime supports them.
+- Emit a **Drydock model-artifact spec** (version/hash/format/variant/tokenizer/template/provenance) + resolved local artifact path. Do **not** emit `engine.ModelDescriptor` directly: Quay descriptors remain adapter-owned; Convoy/selected engine adapter constructs and validates the descriptor.
 
 ## Non-goals / boundaries
 
 - No inference runtime itself (Quay/engine adapters), no policy/ROE (Mandate), no orchestration/coordination/control, no simulation/evaluator.
-- `.safetensors` is weights only; architecture/config/tokenizer/template must be resolved too; do not silently download at runtime.
+- No fine-tuning/adaptation (Q24/Q25 remain open; Q95 fixed models); no atomic/closed-model purpose-rights enforcement (Mandate/Chart/deployment policy); no DICE model-provisioning ownership (TA3).
+- `.safetensors` is weights only; architecture/config/tokenizer/template must be resolved too; do not silently download at runtime. v1 supports text models only; VLM/VLA multimodal projectors are future work.
 
 ## Integration points
 
-- Quay model descriptors/adapters (model path/format/variant/hash); Convoy config `source: hf://...` preparation; Keyring for HF tokens/credentials; Keel for local storage/encryption; Mandate for license/purpose policy; Beacon for provenance audit.
+- Convoy/Quay engine adapters consume Drydock artifact specs/resolved local artifacts; **descriptors stay adapter-derived** and `convoy validate` constructs the adapter offline to validate. Convoy config `source: hf://...` preparation; Keyring for HF tokens/credentials; Keel for local storage/encryption; Mandate for license/purpose policy; Beacon for provenance audit.
 - `cmd/drydock` standalone; reusable `registry/`, `hf/`, `convert/`, `cache/`, `verify/`, `descriptor/` packages; integration adapter for Quay/Convoy.
 
 ## Concerns
 
-- Pinning revisions, sharded safetensors, config/tokenizer/chat template, conversion fidelity/quantization, license/provenance, offline/sneakernet/DTN updates, cache integrity/size, rollback, credentials/rate limits, supply-chain security.
+- Pinning revisions, sharded safetensors/index verification, config/tokenizer/chat-template honesty (HF template may be in `tokenizer_config.json` or `chat_template.jinja`; derive tokenizer/template metadata from the produced artifact), conversion fidelity/quantization/architecture coverage, pinned Python/GGUF toolchain and air-gap/supply-chain risk, license/provenance, offline/sneakernet/DTN updates, cache integrity/size, rollback, gated-repo tokens/LFS/Xet limits.
 
 ## Standalone / prosumer reuse
 
@@ -44,7 +48,7 @@ tags: [latentlink, drydock, seed, huggingface, safetensors, model-registry, supp
 
 ## Initial work items / acceptance
 
-- Implement HF repo/revision resolver with pinned commit, file hash verification, local cache layout, and offline mirror/bundle.
-- Implement config/tokenizer/template extraction and safetensors→GGUF conversion (pinned tool) plus descriptor emission for Quay llama.cpp adapter.
-- Add variant/quantization selection, provenance/license metadata, cache retention/rollback, and no-network runtime guarantee.
-- Integrate Convoy config `hf://` workflow and Quay model load; add fixture-based tests without live network.
+- Implement HF repo/revision resolver with pinned commit, index/shard hash+size verification, local cache layout, resume/quota, and offline mirror/bundle.
+- Implement config/tokenizer/template extraction from the produced artifact and safetensors→GGUF conversion with pinned Python toolchain + `llama-quantize`; document supported architectures and air-gap toolchain packaging; prefer existing GGUF repos.
+- Emit Drydock model-artifact spec + resolved artifact/variant; add provenance/license metadata, cache retention/rollback, and no-network runtime guarantee.
+- Integrate Convoy config `hf://` workflow and Quay llama.cpp adapter config; add fixture-based tests without live network and verify adapter-derived descriptors.

@@ -9,9 +9,11 @@ tags: [latentlink, governor, seed, dice, resources, thermal, vram, edge]
 **Suggested repo:** `LatentLink/governor` · **standalone entrypoint:** `cmd/governor`  
 **Tagline:** Deployment/engine-specific resource policy adapter for keep-alive, prewarm, eviction, thermal, power, and capacity management around Quay.
 
+**DICE relationship:** Deployment/operator responsibility (device thermal/power/VRAM/eviction policy); not a DICE core runtime function. Quay runtime config is immutable after `NewHost`; v1 Governor acts via resource/health reports plus lifecycle calls (`Load`/`WarmUp`/`Unload`/`RestartModel`/`Recover`) and containment, not config mutation/hot reload.
+
 > Seed doc to move into `governor/docs/Home.md` (or `docs/overview.md`) when the repo is created; rewrite cross-repo references to that repo's documentation vault.
 
-## DICE role / stack
+## DICE relationship / stack
 
 `00` compute/runtime with `04`; deployment/engine-specific policy integration; consumes Quay resource/health/recovery reports.
 
@@ -27,8 +29,8 @@ tags: [latentlink, governor, seed, dice, resources, thermal, vram, edge]
 
 ## Integration points
 
-- Quay scheduler/resources/recovery/config/report APIs and engine resource reports; Convoy config; Beacon telemetry; Mandate constraints for mission priorities; Linkport health/status reporting.
-- `cmd/governor` standalone service/sidecar or reusable policy library; device/engine adapters plug in.
+- Quay public facade equivalents (`Health`, `Resources`, `CapacityReport`, `Load`/`WarmUp`/`Unload`/`RestartModel`, `SelectModel`, `Recover`, `EffectiveConfig`) and engine resource reports; Convoy config; Beacon telemetry; Mandate constraints for mission priorities; Linkport health/status reporting.
+- `cmd/governor` standalone service/sidecar or reusable policy library; v1 embedded/policy library or polling sidecar via facade; runtime config immutable after NewHost (restart to change config).
 
 ## Concerns
 

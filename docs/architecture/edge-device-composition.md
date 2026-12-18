@@ -13,7 +13,7 @@ Design guidance for connecting a device (drone, laptop, submarine, vehicle, sens
 **Do not put every external product under `cmd/*` in Quay, Linkport, or PASO just because it can integrate with them.** That would turn the core repos into monoliths and break the distinction between:
 
 - **Core products:** Quay (onboard inference runtime/engine seam), Linkport (local adaptor contract/endpoint/ports/conformance), PASO (P2P overlay/transport).
-- **External products/services** integrated through ports/adapters: Muster (TA1), Helm (TA2), Mandate (authority/policy), Vouch (trust/revocation), Sandtable (TA3 evaluation), Beacon (telemetry/audit), Bridge (mission/oversight UI), Drydock (model registry/supply chain), Governor, Keyring, Keel, etc.
+- **External products/services** integrated through ports/adapters: Muster (TA1), Helm (TA2), Mandate (authority/policy), Vouch (trust/revocation), Lookout (resilience/emergence monitoring), Sandtable (TA3 evaluation), Beacon (telemetry/audit), Bridge (mission/oversight UI), Drydock (model registry/supply chain), Governor, Keyring, Keel, etc.
 
 ### Dependency direction
 
@@ -40,7 +40,7 @@ Quay/Linkport/PASO core must not import external product packages. External repo
 | Linkport `cmd/*` | Conformance CLI, simulation demo, reference composition roots for Linkport; never Quay runtime hosting/policy/transport |
 | PASO `cmd/*` | Overlay daemon/simulator/reference entrypoints for PASO; never coordination/control/simulation semantics |
 | External repo `cmd/<product>` | Standalone product binary for that external component (e.g. `cmd/muster`, `cmd/helm`, `cmd/drydock`) plus reusable packages |
-| Suite/launcher repo `cmd/convoy` | Single user-facing edge-node entrypoint: config validation, wiring, optional embedded/sidecar/remote providers, supervision, model preparation coordination |
+| Suite/launcher repo `cmd/convoy` | Single user-facing edge-node entrypoint: config validation, wiring, v1 embedded providers (sidecar/remote only after a provider-protocol decision), supervision, model preparation coordination |
 | Core reference adapters/mocks | Only where a contract needs a shipped reference implementation and tests (e.g. mock engine, llama.cpp adapter, closedprovider adapter) |
 
 Recommended suite/launcher repo name: **`LatentLink/convoy`** (`cmd/convoy`). Quay/Linkport/PASO remain focused products; Convoy is the optional bundled node UX. External repos remain standalone because they each have their own `cmd/*` and reusable packages; Convoy is only one composition.
@@ -56,7 +56,7 @@ convoy validate --config node.yaml
 convoy run --config node.yaml
 ```
 
-(For a focused single-model Quay node, `quay validate --config ...` / `quay run --config ...` can cover the simple path; Convoy handles the full node composition.)
+Convoy owns the `validate`/`run` config-manifest UX. `cmd/quay` is currently a flag-based thin CLI with no subcommands or config file; adding a thin `quay --config` adapter is optional future work, not an existing capability.
 
 ```text
 one node launcher / composition binary (Convoy)
@@ -71,69 +71,110 @@ one node launcher / composition binary (Convoy)
 
 ### Deployment forms
 
-1. **Compiled single binary** — Convoy imports selected external product packages plus Quay/Linkport/PASO and produces one Go binary. Best for embedded/edge devices where one artifact is easiest to deploy. Core Quay/Linkport/PASO still do not import external packages; only Convoy does.
-2. **Single entrypoint with sidecars** — Convoy launches/observes local sidecar binaries (or connects to remote services). Best for independent release cycles, process isolation/crash containment, debugging, and reuse of standalone products unchanged.
-3. **Hybrid** — embed small/essential providers; supervise or remotely connect to heavier/optional providers.
+1. **Compiled single binary (with caveat)** — Convoy can import selected external Go product packages plus Quay/Linkport/PASO public APIs and produce one binary. This is practical only when the engine is in-process (custom engine adapter). The shipped Quay llama.cpp adapter runs `llama-server` as an out-of-process HTTP/subprocess engine, and Quay composition roots may not import third-party/vendor transport libraries, so a literal static binary does not include llama-server. The realistic edge artifact is a **bundle or OCI image** containing Convoy + llama-server/engine + prepared model files + config.
+2. **Single entrypoint with sidecars** — Convoy launches/observes local sidecar binaries (or connects to remote services after a protocol exists). Best for independent release cycles, process isolation/crash containment, debugging, and reuse of standalone products unchanged.
+3. **Hybrid** — embed small/essential providers; supervise or keep out-of-process heavy/optional providers (including llama-server).
 
-For contested edge devices, the likely optimal approach is **Convoy as a thin launcher with a small set of sidecars**, with a packaged bundle/OCI image and an option to compile stable defaults in for single-artifact deployment. Even when embedded, only the launcher imports external products.
+**v1 integration constraint:** Linkport ports are currently in-process Go interfaces with no server/RPC surface. Several provider claims in earlier drafts were directionally wrong: control-apply is a Quay binding method (not a Linkport port), trust signals are host-local (`Host.ApplyTrustSignal*`), runtime-origin telemetry stays in the in-process telemetry hub (poll-only in v1; only endpoint events can go through the binding `EventSink` export path), and there is no remote trust/control administration protocol. Therefore **v1 provider modes are embedded-only**. `sidecar`/`remote` modes require an explicit versioned provider protocol/ADR (or the provider must be invoked through an existing port implemented in-process) before being declared supported.
+
+### Order-0 contract decisions (prerequisites before external repos depend on them)
+
+- **Linkport decisions:** rogue failure-signal type; coordination inbox/outbox and single-serialized-drainer convention; peer-identity↔payload binding; control-apply/control-result northbound path (or embedded-only decision); runtime-telemetry export seam (or embedded poller); typed deep-hook port (or embedded-only decision); provider wire protocol if sidecar/remote is ever wanted.
+- **Quay decisions:** model-artifact spec (open question 26), explicit rule that `engine.ModelDescriptor` stays adapter-derived, and the node-config/model-artifact conversion contract between Drydock and Convoy/engine adapters.
+- **PASO v0 scope:** implement transport plus the blocking Linkport-bridge gaps — identity binding (P2P-22), single coordination drainer (P2P-23), and quarantine=no-egress (P2P-24). PASO currently has documentation/planning only.
+- **Convoy ownership:** owns the single coordination drainer loop and the quarantine/egress gate wiring in composition; Muster consumes CoordinationPort through the Linkport endpoint, never bypassing the bridge/evaluator-only refusal.
 
 ## 3. Node config manifest
 
 The config is the sum of everything needed to bring up the node, but should be a **schema-versioned node manifest** that references providers and separates core settings from provider-specific settings — not a kitchen-sink of algorithm logic in core.
+
+Target manifest v1 sketch (Convoy owns this schema; Drydock emits a model-artifact spec, **not** an `engine.ModelDescriptor`; the engine adapter constructs/owns the descriptor):
 
 ```yaml
 version: v1
 node:
   id: edge-07
   environment: field
-  runtime:
+  runtime:                         # maps to runtime.Config; complete field mapping/defaults documented by Convoy
     parallel_slots: 1
+    context_window_per_slot: 32768
+    truncation_policy: prefix_keep
+    prompt_cache_mode: default
     max_sessions: 128
     max_sessions_per_scope: 64
+    session_idle_ttl: 0
+    kv_checkpoint_dir: /var/lib/quay/kv
+    kv_checkpoint_retention: 8
+    kv_checkpoint_max_bytes: 16777216
+    max_context_bytes: 4194304
+    max_artifact_bytes: 4194304
+    max_evicted_snapshots: 64
+    max_evicted_snapshot_bytes: 8388608
     adapter_cancel_timeout: 5s
+    trust_max_clock_skew: 5m
+    telemetry_retention: 1024
+    max_concurrent_requests: 1
+    max_queued_requests: 64
+    # plus trust/lifecycle/recovery fallback policy fields as supported by runtime.Config
 
 models:
   - id: scout-model
-    engine: llamacpp-http
-    source: hf://org/model@rev       # resolved/prepared by Drydock
-    format: safetensors              # source format; may convert for llama.cpp
-    model_path: /var/lib/quay/models/scout/scout.gguf
+    version: "1.0.0"
+    hash: sha256:...
+    format: gguf                    # prepared artifact format; source may be safetensors
+    profile: open_deep
+    source: hf://org/model@<pinned-revision>  # Drydock resolves/prepares offline
+    model_spec: /var/lib/quay/models/scout/spec.json
+    engine:
+      kind: llamacpp
+      mode: subprocess              # subprocess | http_external (must be explicit)
+      binary_path: /usr/local/bin/llama-server
+      model_path: /var/lib/quay/models/scout/model.gguf
+      # http_external uses base_url: http://127.0.0.1:<port> instead
+      device: gpu0
+      launch: {gpu_layers: 0}        # explicit only; no silent -ngl/-t defaults
     context_window: 32768
     max_input_tokens: 8192
-    modalities: [text]
-    hash: sha256:...
-    tokenizer: {name: ..., version: ...}
-    chat_template: {name: ..., version: ...}
-    device: gpu0
-    resources: {vram: ..., memory: ...}
+    modalities: [text]              # v1 text-only; VLM/VLA adapters are future work
+    capabilities: [...]             # declared capabilities/probes from descriptor
+    caches: {prompt_prefix: disabled, kv_cache: session, on_disk_kv_checkpoints: session, grammar_schema: disabled, disposable: true, quarantinable: true}
+    tokenizer: {name: ..., version: ..., vocab_size: ...} # derived from produced artifact
+    chat_template: {name: ..., version: ..., format: ...} # derived from produced artifact
+    license: {spdx: ..., name: ..., url: ...}
+    provenance: {source: hf://..., version: ..., digest: ..., notes: ...}
+    artifacts: [{id: ..., kind: ..., platform: ..., format: gguf, quantization: ..., digest: ..., size_bytes: ...}]
+    determinism: {...}
 
-linkport:
-  adaptor_id: edge-07
-  agent_id: scout-agent
-  profile: open_deep
-  services: []
+agents:                            # one Linkport endpoint/binding per agent; optional shared host/handle
+  - adaptor_id: edge-07
+    agent_id: scout-agent
+    profile: open_deep
+    services: []
 
 transport:
   paso:
+    enabled: false                 # v1 laptop slice: disabled; PASO v0 required before enabling
     listen: unix:///run/paso.sock
     peers: []
     store_forward: true
 
-providers:
-  coordination: {mode: embedded|sidecar|remote, endpoint: ..., config: ...}
-  control:      {mode: sidecar|remote, endpoint: ...}
-  authority:    {mode: remote, endpoint: ...}
-  trust:        {mode: remote, endpoint: ...}
-  telemetry:    {mode: sidecar, endpoint: ...}
-  evaluator:    {mode: remote, endpoint: ...}
-  model_registry: {mode: sidecar, endpoint: ...}
+providers:                         # v1: embedded-only until a provider protocol is defined
+  coordination: {mode: embedded, config: ...}
+  control:      {mode: embedded, config: ...}
+  authority:    {mode: embedded, config: ...}
+  trust:        {mode: embedded, config: ...}
+  telemetry:    {mode: embedded, config: ...}
+  evaluator:    {mode: embedded, config: ...}
+  model_registry: {mode: embedded, config: ...}
 ```
+
+`convoy validate` must construct the selected engine adapter offline, call the adapter-owned `Descriptor()`, and validate it (`engine.ModelDescriptor.Validate`) plus probe↔manifest agreement before start; it must not accept a manifest that only partially fills required descriptor fields. Runtime config remains immutable after `NewHost`; changing it requires restart. `Governor` therefore consumes resource/health reports and uses lifecycle calls (`Load`/`WarmUp`/`Unload`/`RestartModel`/`Recover`) rather than mutating runtime config in place.
 
 Config rules:
 
 - **Schema version + strict validation:** reject unknown/misspelled fields; validate the whole graph before side effects; `validate --config` dry-run/print effective config.
 - **Secrets are references, not inline values:** e.g. `secret_ref: keyring://...`; redact on output/logging; no prompts/secrets in logs.
-- **Explicit provider modes:** `embedded`, `sidecar`, or `remote`; required providers fail closed if missing; optional providers degrade explicitly.
+- **Explicit provider modes:** v1 uses `embedded` only; `sidecar`/`remote` are reserved until a versioned provider protocol or port surface exists. Required providers fail closed if missing; optional providers degrade explicitly.
 - **Effective config fingerprint:** record config hash/version/provider modes/model identity in telemetry/repro bundles.
 - **Reload boundaries:** immutable startup fields (model, endpoint bind, identity) require restart; only safe fields reload later.
 - **No policy/algorithm logic in config:** config selects providers and supplies parameters; Muster/Helm/Mandate own algorithms/policy.
@@ -156,38 +197,41 @@ A Hugging Face model repo typically contains:
 
 `Drydock` (`LatentLink/drydock`) resolves a Hugging Face model spec and prepares a runtime-ready artifact:
 
-1. Pin an HF repo revision/commit and verify hashes.
-2. Fetch into local cache/mirror (online once, or side-loaded/DTN for DDIL).
-3. Read architecture/config/tokenizer/template/license/provenance.
+1. Pin an HF repo revision/commit and verify hashes; validate `model.safetensors.index.json` and per-shard hashes/sizes, total-size/disk quotas, resume, gated-repo token handling, and LFS/Xet limits where applicable.
+2. Fetch into local cache/mirror (online once, or side-loaded/DTN for DDIL); prefer existing verified GGUF/quantized repos when available.
+3. Read architecture/config/tokenizer/template/license/provenance. Derive `TokenizerInfo`/`ChatTemplateInfo` from the **produced artifact** (HF template may live in `tokenizer_config.json` or `chat_template.jinja`; Quay applies templates only via the engine and has no silent Go fallback).
 4. Select or produce runtime variant:
-   - For llama.cpp: convert/quantize `.safetensors` → GGUF using a pinned conversion pipeline.
-   - For a runtime that natively supports `.safetensors`: prepare config/tokenizer/template and emit a descriptor/load config.
-5. Emit a Quay-compatible model descriptor + resolved local artifact path + variant/hash.
-6. Keep the original HF reference and conversion provenance; never silently change model/version at runtime.
+   - For llama.cpp: convert/quantize `.safetensors` → GGUF using a pinned Python conversion toolchain (`convert_hf_to_gguf.py` plus its pinned dependencies) and pinned `llama-quantize`; document supported architectures and air-gap/supply-chain limits.
+   - For a runtime that natively supports `.safetensors`: prepare config/tokenizer/template and emit a load spec.
+   - Export-based runtimes (ONNX Runtime/TensorRT/OpenVINO) require a conversion/export step, not direct loading.
+5. Emit a **Drydock model-artifact spec** (version/hash/format/variant/tokenizer/template/provenance) + resolved local artifact path. Do **not** emit `engine.ModelDescriptor` directly: Quay descriptors remain adapter-owned and are validated by Convoy through the selected engine adapter.
+6. Keep the original HF reference and conversion provenance; never silently change/download model or version at runtime; no fine-tuning/adaptation (Q24/Q25 open; fixed models Q95).
 
 User UX can still be “point at HF repo/revision (or a local HF mirror directory) and start”: Convoy invokes Drydock preparation if needed, then Quay loads the resolved artifact. For offline devices, Drydock pre-populates a local cache; runtime config points at the pinned local model, with no network access.
 
 ### Direct `.safetensors` runtimes
 
-If a deployment requires loading `.safetensors` directly without conversion, build a custom engine adapter over a runtime that supports it (e.g. MLX, ONNX Runtime, TensorRT/OpenVINO export, custom C++/Rust/Go binding). The engine adapter must implement the Quay `engine.Engine` contract and declare the exact format/device/capabilities. This is a custom engine project, not a small llama.cpp adapter tweak.
+If a deployment requires loading `.safetensors` directly without conversion, build a custom engine adapter over a runtime that natively loads safetensors (e.g. MLX or a custom C++/Rust/Go binding). ONNX Runtime/TensorRT/OpenVINO require export/conversion from safetensors. The adapter must implement the Quay `engine.Engine` contract and declare the exact format/device/capabilities. This is a custom engine project, not a small llama.cpp adapter tweak.
 
 ### Hugging Face rules in config
 
 - `source: hf://<org>/<repo>@<revision>` must pin a revision/commit; avoid floating `main` at runtime.
 - Separate **prepare/fetch** (network allowed) from **run** (no implicit network; default offline).
 - Cache keyed by repo+revision+file hashes; verify before load; support local mirror/sneakernet bundles.
-- Respect model license/usage metadata in Drydock; enforce policy in Mandate/authority, not Quay core.
+- Respect model license/usage metadata in Drydock; enforce policy in Mandate/authority, not Quay core. Closed-model versions/purpose-rights are separate from open-weight Drydock; DICE expects non-latest closed models (Q42/Q56/Q89/Q96/Q106) and fixed models (Q95).
 - Record model/format/variant/hash/conversion provenance in Quay model descriptors and repro/telemetry.
 - Large models/shards: verify all shards, disk quotas, resumable/offline transfer, rollback/cleanup.
 
 ## 5. Device profiles
+
+**Scope caveat:** DICE is simulation-only and excludes physical platforms/real-world experiments/hardware/GFE (`Q8`, `Q17`, `Q32`, `Q42`; `docs/stack/Home.md`). Laptop/drone/submarine are product/field deployment profiles for LatentLink, not DICE-derived requirements. DICE expects heterogeneous LLM/VLM/VLA agents and small/efficient open-weight models plus heavy use of non-latest closed models; v1 of this stack is **text-only** (existing Quay reference adapters refuse non-text). VLM/VLA and multimodal adapters are future work.
 
 ### Laptop / workstation (developer/prosumer edge)
 
 - Compute: CPU/GPU/Metal/CUDA, moderate memory.
 - Model flow: HF repo → Drydock prepare/convert (GGUF or native runtime) → local cache.
 - Runtime: Quay + llama.cpp adapter or custom local engine; Linkport single/multi agent; PASO optional (off unless peer networking needed).
-- Providers: many embedded/local (Mandate/Vouch/Helm/Beacon), remote optional.
+- Providers: embedded/local v1 (Mandate/Vouch/Lookout/Helm/Beacon); remote/sidecar only after provider protocol decisions.
 - Config: single model, modest context; `convoy run --config laptop.yaml`.
 - UX: one binary, one config, local-only by default.
 
@@ -197,7 +241,7 @@ If a deployment requires loading `.safetensors` directly without conversion, bui
 - Model flow: Drydock approves quantized variant; offline cache; OTA/DTN updates only when explicit.
 - Runtime: Quay with constrained engine adapter; Governor policy for VRAM/thermal/eviction; strict resource budgets/rollback.
 - Transport: PASO sparse/radio links, store-forward, relays; intermittent connectivity.
-- Safety: Mandate pre-authorized leases/constraints; Vouch trust/revocation; Helm local control; Quay containment/fallback; Bridge optional remote oversight.
+- Safety: Mandate pre-authorized leases/constraints; Vouch trust/revocation; Lookout monitoring/detection; Helm local control; Quay containment/fallback; Bridge optional remote oversight (embedded v1).
 - Config: tiny model, small sessions, strict limits, no server listener, optional local sidecars or embedded providers.
 
 ### Submarine / air-gapped or comms-denied platform
@@ -205,7 +249,7 @@ If a deployment requires loading `.safetensors` directly without conversion, bui
 - Compute: local server rack/edge cluster; no internet; occasional mission update via sneakernet/DTN.
 - Model flow: Drydock offline mirror/import bundle; pinned HF revisions converted/verified before mission; no runtime downloads.
 - Runtime: Quay + local engine; Linkport endpoints per agent/service; PASO store-forward/partition-tolerant mesh.
-- Providers: local/embedded Muster/Helm/Mandate/Vouch/Beacon; pre-authorized leases and cached trust/revocation; Sandtable for pre-mission validation; Bridge for briefing/after-action sync when connected.
+- Providers: local/embedded Muster/Helm/Mandate/Vouch/Lookout/Beacon; pre-authorized leases and cached trust/revocation; Sandtable for pre-mission validation; Bridge for briefing/after-action sync when connected. Remote/sidecar modes require provider protocol decisions.
 - Config: explicit offline mode, local artifact paths, long-lived sessions/checkpoints with encryption (Keel), strict egress/containment, buffered telemetry.
 - Optimal UX: Convoy single binary package plus offline model cache and machine config; no reliance on remote services during operation.
 
@@ -213,9 +257,9 @@ If a deployment requires loading `.safetensors` directly without conversion, bui
 
 1. **Keep Quay/Linkport/PASO as focused reusable core products** with thin own `cmd/*`; do not absorb external products.
 2. **Create standalone external repos** with reusable packages and `cmd/<product>`; integrate through Linkport/Quay/PASO public boundaries.
-3. **Create a Convoy launcher/distribution repo** for the user-facing “one binary/one config” node experience; support embedded, sidecar, and remote provider modes, with config schema validation and effective-config fingerprinting.
-4. **Use Drydock as the Hugging Face model on-ramp**: pin/revision/cache/verify/convert (e.g. GGUF for llama.cpp) and emit model descriptors/artifacts. Add a custom safetensors-loading engine only if direct loading is genuinely required.
-5. **Start with a vertical slice:** Convoy + Drydock + Quay/Linkport + llama.cpp adapter loading a prepared HF model on a laptop; then add Mandate/Vouch/Beacon, Muster/Helm, Sandtable/Bridge, and edge hardening (Governor/Keyring/Keel/Bollard).
+3. **Create a Convoy launcher/distribution repo** for the user-facing “one entrypoint/one config” node experience; v1 is embedded-provider-only with a schema-validated node manifest, effective-config fingerprinting, and provider-protocol decisions before any sidecar/remote claim. Package as a bundle or OCI image when using out-of-process llama-server; a literal static binary requires an in-process custom engine adapter.
+4. **Use Drydock as the Hugging Face model on-ramp**: pin revision/fetch/verify/convert (pinned toolchain; GGUF for llama.cpp) and emit a model-artifact spec + local artifact. Add a custom direct-safetensors engine only if genuinely required; descriptors remain adapter-derived.
+5. **Start with a vertical slice:** Order-0 contract decisions (including PASO v0/bridge gaps), Drydock + Convoy + Quay/Linkport + llama.cpp adapter loading a prepared HF model on a laptop (text-only, embedded providers, no PASO). Then add Beacon, Mandate/Vouch/Lookout, Muster/Helm with single-drainer coordination, and defer Sandtable/Bridge and edge hardening until their prerequisites/seams are decided.
 6. Keep `.safetensors`/HF preparation outside Quay core; Quay consumes descriptors/artifacts via engine adapters and never silently downloads models or phones home.
 
 ## 7. Related planning docs
@@ -223,4 +267,3 @@ If a deployment requires loading `.safetensors` directly without conversion, bui
 - [External and Deployment Gaps](../planning/external-deployment-gaps.md)
 - [External Component and Repository Map](../planning/external-component-map.md)
 - [Seed docs for external repos](../planning/external-repos/Home.md)
-- [External component map](../planning/external-component-map.md)
