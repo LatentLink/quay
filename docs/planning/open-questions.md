@@ -62,6 +62,8 @@ Unresolved runtime, engine, Linkport-binding, and boundary questions for Quay. G
 
 43. **Order-0 O0-16 mode/honesty:** default mode is simulation; rehearsal/shadow/live require explicit mode transitions and live authorization; `certification_claim: none` (verification only, not DICE program simulation validation or operational certification, `LP-CON-004`); v1 stack is text-only. Turn counters such as `role_coherence_steps` are proxies, not DICE role-coherence inference-step metrics (`Q50`).
 
+44. **Deep-inference / llama.cpp / Ollama follow-up:** the reference llama.cpp HTTP/subprocess transport exposes generation/streaming/tokenize/chat-template/health/resources but does **not** expose latent/logits/activation/KV/steering deep hooks (`profile: open_deep` is an adapter contract profile, not hook availability); optional `DeepHookBridge` only works with an injected Protocol/bridge that actually implements hooks. Evaluate llama.cpp/Ollama integration options (llama-server extensions, a separate in-process/FFI engine adapter, or Sounding bridge) against Quay deep-hook requirements before expanding Convoy `engine.kind` or claiming deep inference. No deep-hook claim until an adapter implements and live-probes the operations.
+
 ## Related notes
 
 - [Current status](current-status.md)

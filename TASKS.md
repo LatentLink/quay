@@ -12,3 +12,14 @@
 ## Queue
 
 No active tasks — M0–M6 baseline and post-M6 H0–H5 remediation are complete in [ROADMAP.md](ROADMAP.md) and [ROADMAP-POST-M6.md](ROADMAP-POST-M6.md). Verification evidence is in [docs/planning/evidence.md](docs/planning/evidence.md); final validation is in [docs/planning/audits/2026-12-18-h5-validation.md](docs/planning/audits/2026-12-18-h5-validation.md); audit closure is in [docs/planning/audit-traceability.md](docs/planning/audit-traceability.md). External operator actions are tracked in the LatentLink coordination workspace. Add future task blocks here with IDs/tags/milestone metadata before starting work.
+
+### `q-engine-deep-inference-llamacpp`
+
+- **ID:** `q-engine-deep-inference-llamacpp`
+- **Tags:** quay, engine-adapter, deep-hooks, ollama, llamacpp, investigation, follow-up
+- **Milestone:** Post-M6 / Phase 2 follow-up (deferred until Convoy laptop slice unblocked)
+- **Details:** Evaluate whether llama.cpp/Ollama integration can satisfy Quay deep-inference requirements (logits, activations, KV state, steering) for open-weight models. Compare llama-server extensions, Ollama runner behavior/integration, in-process/FFI engine adapter, and Sounding bridge options; document what the current reference `llamacpp` HTTP/subprocess adapter honestly exposes (generation/streaming/tokenize/chat-template/health/resources; deep hooks unavailable), capability/profile semantics (`open_deep` is not hook availability), isolation/cache/control implications, and future `engine.kind` allowlist implications for Convoy. No deep-hook availability claim or new adapter until a decision/ADR and live-probe tests.
+- **Files:** `docs/architecture/`/`docs/reference/ollama-exploration.md`/`docs/planning/open-questions.md`, future `adapters/driven/engine/*` if accepted
+- **Acceptance:** Written options/decision note grounded in Quay deep-hook/engine requirements and upstream llama.cpp/Ollama capabilities; no false `open_deep` deep-hook claim; follow-up implementation task/ADR if approved.
+- **Verification:** docs/decision review; `task docs:links`; evidence recorded.
+- **Blocked by:** — (investigation; implementation requires accepted decision/ADR).

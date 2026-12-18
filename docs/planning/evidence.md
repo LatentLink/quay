@@ -272,3 +272,8 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - [Open questions](open-questions.md)
 - [Roadmap](../../ROADMAP.md)
 
+## 2026-12-18 — Record deep-inference / llama.cpp / Ollama follow-up
+
+- Added open question 44 distinguishing llama.cpp HTTP/subprocess exposed capabilities from deep-hook availability and documenting options (llama-server extensions, in-process/FFI adapter, Sounding bridge) to evaluate before expanding Convoy engine.kind or claiming deep inference.
+- Added queued investigation task `q-engine-deep-inference-llamacpp` in TASKS.md with acceptance requiring a written decision/ADR and no false open_deep deep-hook claim.
+- Verification: `task docs:links` passed (41 Markdown files + 7 checker tests); relative link scan clean.
