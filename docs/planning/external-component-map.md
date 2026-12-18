@@ -24,7 +24,7 @@ authority/policy, trust/revocation, evaluator, telemetry/audit sink
 
 On a contested edge deployment, devices are disconnected, intermittent, bandwidth-limited, heterogeneous, and potentially captured or compromised. External services must therefore run as local sidecars or degrade via pre-authorized leases, cached evidence, local fallback, and DTN store-forward. Quay owns onboard inference/runtime mechanics; Linkport owns the local adaptor contract/endpoint; PASO owns transport between devices. None of the external components below belongs in Quay or Linkport core.
 
-Names below are repository/module proposals for the LatentLink organization; check name availability before creating remotes. Existing products remain `LatentLink/linkport`, `LatentLink/quay`, and `LatentLink/paso`.
+Names below are repository/module proposals for the LatentLink organization; check name availability before creating remotes. Existing products remain `LatentLink/linkport`, `LatentLink/quay`, and `LatentLink/paso`. Per-repo seed docs ready to move into each repo docs vault (with the recommended work order) are in [external-repos/Home.md](external-repos/Home.md); the single-binary/device/Hugging Face direction is in [Edge Device Composition](../architecture/edge-device-composition.md).
 
 ## Recommended repository portfolio
 

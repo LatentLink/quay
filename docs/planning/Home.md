@@ -22,6 +22,7 @@ Architecture/implementation options, current status, and open questions for Quay
 - [Remediation integration map](remediation-integration-map.md) — exact Go seams/precedents and sequencing for H0–H4 decisions
 - [External/deployment gaps](external-deployment-gaps.md) — DICE stack mapping, touchpoints, owners, triggers
 - [External component and repository map](external-component-map.md) — per-component integration, concerns, repo/package recommendations, standalone/prosumer reuse
+- [External repo seed docs](external-repos/Home.md) — per-repo docs to move into each future repo docs vault + recommended work order
 
 Canonical planning lives in [ROADMAP.md](../../ROADMAP.md) (milestones, status, dependencies, exit gates) and [TASKS.md](../../TASKS.md) (active agent task queue).
 

@@ -27,3 +27,4 @@ Quay runtime/engine boundaries, composition with Linkport, state/coordination bo
 - [Runtime requirements](../requirements/runtime-requirements.md)
 - [Engine requirements](../requirements/engine-requirements.md)
 - [PASO scenario validation](https://github.com/LatentLink/paso/blob/main/docs/scenarios/transport-validation.md)
+- [Edge Device Composition — Single Binary, Config Manifests, and Hugging Face Models](edge-device-composition.md) — how a drone/laptop/submarine node connects via one entrypoint/config, core `cmd/*` ownership, provider modes, node manifest, and Hugging Face/Drydock model path

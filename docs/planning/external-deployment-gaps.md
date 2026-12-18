@@ -12,7 +12,7 @@ DICE-aligned external boundary registry. It separates three categories:
 2. **Deployment and operator responsibilities** — integration and policy choices for a specific deployment.
 3. **Generic productization / extras** — optional product or contract-extension work that is not a DICE requirement and is not tracked as a Quay gap or requirement.
 
-Quay/Linkport own the runtime/engine/runtime-adapter substrate; policy, control, coordination, simulation, transport, and ground truth remain external. The detailed component/integration/repo map and standalone/prosumer reuse notes are in [external-component-map.md](external-component-map.md). Audit traceability lives in [audit-traceability.md](audit-traceability.md); Linkport contract impact is in [linkport-northbound-impact.md](linkport-northbound-impact.md). No row below is a Quay core implementation claim.
+Quay/Linkport own the runtime/engine/runtime-adapter substrate; policy, control, coordination, simulation, transport, and ground truth remain external. The detailed component/integration/repo map and standalone/prosumer reuse notes are in [external-component-map.md](external-component-map.md); per-repo seed docs for future vaults and work order are in [external-repos/Home.md](external-repos/Home.md). Audit traceability lives in [audit-traceability.md](audit-traceability.md); Linkport contract impact is in [linkport-northbound-impact.md](linkport-northbound-impact.md). No row below is a Quay core implementation claim.
 
 ## 1. DICE-stack external responsibilities
 

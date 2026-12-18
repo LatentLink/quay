@@ -207,6 +207,14 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Linked from [external-deployment-gaps.md](external-deployment-gaps.md) and [planning Home](Home.md); no Quay/Linkport core boundary changes.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (43 Markdown files + 7 checker tests).
 
+
+## 2026-12-18 — Edge device composition design and per-repo seed docs
+
+- Added [edge-device-composition.md](../architecture/edge-device-composition.md): core vs external `cmd/*` ownership, single-entrypoint/single-binary (Convoy) vs sidecar/remote modes, schema-versioned node manifest/config, Hugging Face/Drydock model preparation path (safetensors/config/tokenizer/template/convert/offline cache), device profiles (laptop/drone/submarine), and recommended optimal approach.
+- Added [external-repos/Home.md](external-repos/Home.md) with recommended repo work order and 17 per-repo seed docs (`drydock`, `convoy`, `beacon`, `mandate`, `vouch`, `muster`, `helm`, `sandtable`, `bridge`, `keyring`, `keel`, `governor`, `bollard`, `sounding`, `curtain`, `chart`, `conduit`) ready to move into each future repo docs vault.
+- Linked from architecture/planning Home, external component map, and external gaps registry.
+- Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (62 Markdown files + 7 checker tests).
+
 ## Related notes
 
 - [Current status](current-status.md)
