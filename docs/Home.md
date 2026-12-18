@@ -15,7 +15,7 @@ Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport a
 | **Architecture** | Boundaries, composition/deployment, consensus/state boundaries, scenario pipeline, open/deep scenario validation | [Architecture Home](architecture/Home.md) |
 | **Requirements** | Canonical runtime (`RT-*`), engine (`ENG-*`), and interface (`IF-*`) requirements | [Requirements Home](requirements/Home.md) |
 | **Program** | DICE properties/alignment, DICE coverage matrix, and source index | [Program Home](program/Home.md) |
-| **Reference** | Linkport southbound mapping/gaps and battlefield/transition constraints | [Reference Home](reference/Home.md) |
+| **Reference** | Linkport southbound mapping/gaps, battlefield/transition constraints, and Ollama pattern exploration | [Reference Home](reference/Home.md) |
 | **Planning** | Architecture options, current status, open questions/decisions, and verification evidence | [Planning Home](planning/Home.md) |
 
 Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.md](../TASKS.md).

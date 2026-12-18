@@ -14,7 +14,7 @@ Documentation is an Obsidian-style vault under [`docs/`](docs/Home.md), organize
 4. Requirements: [runtime](docs/requirements/runtime-requirements.md) (`RT-*`), [engine](docs/requirements/engine-requirements.md) (`ENG-*`), [interface](docs/requirements/interface-requirements.md) (`IF-*`)
 5. `TASKS.md` — active task queue (read policies and pick/claim tasks)
 6. [Engine and Runtime Interfaces](docs/architecture/engine-and-runtime-interfaces.md), [Overview and Composition](docs/architecture/overview.md), [Scenario Pipeline](docs/architecture/scenario-pipeline.md), [Open/Deep Scenarios](docs/architecture/open-deep-scenarios.md)
-7. [DICE Coverage Matrix](docs/program/dice-coverage-matrix.md), [DICE Alignment](docs/program/dice-alignment.md), [Linkport Mapping](docs/reference/linkport-mapping.md), [Battlefield Constraints](docs/reference/battlefield-constraints.md)
+7. [DICE Coverage Matrix](docs/program/dice-coverage-matrix.md), [DICE Alignment](docs/program/dice-alignment.md), [Linkport Mapping](docs/reference/linkport-mapping.md), [Battlefield Constraints](docs/reference/battlefield-constraints.md), [Ollama Exploration](docs/reference/ollama-exploration.md)
 8. [Planning: Evidence](docs/planning/evidence.md), [Open Questions](docs/planning/open-questions.md), [Architecture Options](docs/planning/architecture-options.md)
 9. Upstream sources: <https://github.com/LatentLink/latentlink-dice>, <https://github.com/LatentLink/linkport>, <https://github.com/LatentLink/paso>
 

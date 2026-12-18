@@ -31,6 +31,11 @@ Unresolved runtime, engine, Linkport-binding, and boundary questions for Quay. G
 21. Decide trust lineage/revocation/attestation protocol boundary and closed-model purpose-rights/version-record evidence fields; keep trust policy external (`RT-47`, `Q27`/`Q49`/`Q66`/`Q93`).
 22. Decide how to record/preserve perturbation/attack metadata, prompt/control/human-influence provenance, and context consistency diagnostics without leaking evaluator ground truth or owning TA3 metric definitions (`RT-38`, `RT-39`, `RT-31`).
 23. Decide whether Quay’s engine/runtime conformance suite lives in Quay only or contributes an optional engine-adapter conformance profile to Linkport later (`ENG-15`, `IF-14`).
+24. From [Ollama exploration](../reference/ollama-exploration.md): should the reference llama.cpp adapter use subprocess/loopback HTTP isolation (Ollama-style) or FFI/in-process, and how are per-session KV/context isolation and cancellation enforced across that boundary?
+25. Where is model-specific rendering/parsing/tool/structured-output conversion owned (engine adapter vs optional runtime plugin vs outer compatibility adapter), and how is effective template/config recorded?
+26. What local model artifact/manifest/registry format and compatibility metadata should Quay support (content-addressed blobs, manifest layers/lists, version/deprecation/license/provenance), and how are untrusted updates verified?
+27. What local-service transport/auth/redaction/logging policy applies (loopback/Unix socket/mTLS, host/origin checks, no default pprof/prompt-body logs), and how are debug/evidence artifacts bounded/audited?
+28. What resource/eviction/keep-alive/OOM/thermal policy is configurable vs fixed, and how is effective configuration reported to Linkport resource/trust enforcement without hard-coded notional thresholds?
 
 ## Related notes
 
