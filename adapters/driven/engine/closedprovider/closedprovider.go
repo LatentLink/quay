@@ -622,7 +622,7 @@ func (a *Adapter) Stream(ctx context.Context, request engine.GenerateRequest) (e
 			"closed provider returned nil stream")
 	}
 	return &providerStream{
-		adapter: a, inner: inner, request: request, model: model.descriptor,
+		adapter: a, inner: inner, ctx: streamCtx, request: request, model: model.descriptor,
 		call: call, sequence: -1, done: false,
 	}, nil
 }
@@ -737,6 +737,7 @@ func textContent(parts []engine.InputPart) (string, error) {
 type providerStream struct {
 	adapter   *Adapter
 	inner     Stream
+	ctx       context.Context
 	request   engine.GenerateRequest
 	model     engine.ModelDescriptor
 	call      *activeCall
@@ -762,6 +763,11 @@ func (s *providerStream) Next() (engine.StreamFrame, error) {
 	}
 	if s.done {
 		return engine.StreamFrame{}, io.EOF
+	}
+	if err := engine.ContextError(s.ctx, "stream"); err != nil {
+		s.done = true
+		s.adapter.finishActive(s.request.RequestID, s.call)
+		return engine.StreamFrame{}, err
 	}
 	for {
 		chunk, err := s.inner.Recv()

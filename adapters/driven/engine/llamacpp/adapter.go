@@ -741,7 +741,7 @@ func (a *Adapter) Stream(ctx context.Context, request engine.GenerateRequest) (e
 		return nil, engine.NewError(engine.ErrMalformedOutput, engine.CodeMalformedOutput, "stream", "llama.cpp bridge returned nil stream")
 	}
 	return &bridgeStream{
-		adapter: a, inner: inner, request: request, model: model.descriptor,
+		adapter: a, inner: inner, ctx: streamCtx, request: request, model: model.descriptor,
 		bridgeReq: bridgeReq, call: call, cancel: cancel, sequence: -1,
 	}, nil
 }
@@ -937,6 +937,7 @@ func (a *Adapter) finishActive(id engine.RequestID, call *activeCall) {
 type bridgeStream struct {
 	adapter   *Adapter
 	inner     CompletionStream
+	ctx       context.Context
 	request   engine.GenerateRequest
 	model     engine.ModelDescriptor
 	bridgeReq CompletionRequest
@@ -964,6 +965,11 @@ func (s *bridgeStream) Next() (engine.StreamFrame, error) {
 	}
 	if s.done {
 		return engine.StreamFrame{}, io.EOF
+	}
+	if err := engine.ContextError(s.ctx, "stream"); err != nil {
+		s.done = true
+		s.adapter.finishActive(s.request.RequestID, s.call)
+		return engine.StreamFrame{}, err
 	}
 	for {
 		chunk, err := s.inner.Recv()
