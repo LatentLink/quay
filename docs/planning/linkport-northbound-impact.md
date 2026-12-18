@@ -12,7 +12,7 @@ Assessment of the post-M6 frontier audit findings against Linkport's **northboun
 2. Linkport northbound **candidate amendments** needed for seamless integration;
 3. items that are external contract/design extensions and remain deferred until an explicit Linkport decision/ADR/version bump.
 
-No Linkport production code has been amended yet. H0 owns the decisions/ADRs; any accepted Linkport change must be implemented in the Linkport repo, version-bumped/pinned here, and covered by Linkport conformance + Quay binding/composition tests.
+Accepted H4 Linkport extensions (`IF-17`/`IF-18`) have been implemented in Linkport and published; other candidate extensions remain deferred per the Order-0 decisions (coord workspace). H0 owns decisions/ADRs; any further accepted Linkport change must be implemented in the Linkport repo, version-bumped/pinned here, and covered by Linkport conformance + Quay binding/composition tests.
 
 ## 1. Quay-local fixes — no Linkport northbound change required
 
@@ -119,7 +119,8 @@ These remain external/open and are not introduced by this audit as new code requ
 - dedicated evaluator-only channel/telemetry emission port/wire format;
 - session-scoped memory metadata/query/inert memory ops;
 - guarantee-contract schema; domain profile/contract versioning.
-- rogue failure-signal type in `contract.FailureSignal` (currently only failure/compromise/uncertainty/conflict; rogue maps to compromise+details) remains a Linkport contract extension candidate;
+- **Order-0 O0-03:** `rogue` is added as a label-only `contract.FailureSignal` type in v1 with no distinct routing/containment/policy semantics; `details.condition=rogue` on `compromise` remains accepted for compatibility; dedicated rogue semantics remain deferred;
+- **Order-0 O0-10/O0-13:** typed deep-hook northbound port, typed guarantee-contract schema, resource unknown Option A, streaming/turn/deadline fields, evaluator-only channel, telemetry wire formats, profile registration remain deferred candidates; guarantee return path is closed in v1 via generic `ControlMessage` kinds (O0-07);
 - `CommandRequest.Deadline` already exists and is enforced; only `InteractionRequest` lacks a deadline/priority field (future optional extension, currently composition defaults suffice); typed deep-hook port absence means TA2 has no deep-hook lever through northbound Linkport yet (documented consequence in H4/open gaps);
 - `cmd/linkport-endpoint` / transport deferred per Linkport ADR-0003.
 

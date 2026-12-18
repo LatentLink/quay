@@ -259,6 +259,13 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Removed moved-doc links from Quay README/docs/roadmaps/tasks/audit traceability; historical planning evidence now references the coord paths as code spans.
 - Verification: Quay `GOTOOLCHAIN=go1.27.5 task docs:links` passed (41 Markdown files + 7 checker tests); coord local Markdown link scan passed; `quay-banner.svg` rendered to `quay-banner.png` with `rsvg-convert`.
 
+## 2026-12-18 — Order-0 decisions recorded; Quay banner wordmark updated
+
+- Recorded confirmed cross-repo Order-0 decisions in the coord register and Stakeholder docs (Quay open questions #11/#12/#14/#16/#18/#21/#26/#43, Linkport northbound impact, owner repo ADRs/requirements/open questions; see `../coord/docs/order-0-decisions.md` in the local workspace).
+- Resolved Quay open question #26: Drydock owns `drydock-model/v1`; Quay owns no model registry/manifest schema in v1; descriptors remain adapter-derived and Convoy fails closed without `Descriptor()`.
+- Updated the Quay banner wordmark from “LatentLink” to “Quay” using the same geometry/size in Quay’s teal/emerald palette; regenerated `assets/images/quay-banner.png`.
+- Verification: Quay `task docs:links` passed (41 Markdown files + 7 checker tests); banner OCR/render confirmed “Quay”; no code behavior changed.
+
 ## Related notes
 
 - [Current status](current-status.md)
