@@ -6,7 +6,7 @@ tags: [quay, home, runtime, engine]
 
 # Quay Documentation
 
-Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport adaptors. It implements runtime/engine concerns behind Linkport’s southbound provider ports; Linkport remains the contract and conformance harness, and PASO (Partition-Aware Sparse Operation) owns the external P2P/overlay.
+Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport adaptors. It implements runtime/engine concerns behind Linkport’s southbound provider ports; the contract and conformance harness live in Linkport.
 
 ## Documentation areas
 
@@ -29,12 +29,11 @@ Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.
 ## Status labels
 
 - **Current** — exists in Linkport today or Quay M1–M6 (`engine/`, `runtime/` + session/context/memory/KV/measurement/diagnostics/representation/control/containment/telemetry/security/scheduler/resources/recovery/repro/loadharness subpackages, mock + llama.cpp + closedprovider adapters, testkit/harness fake, Linkport binding, composition constructors, typed deep hooks, control/telemetry/containment/trust boundaries, scheduling/resources/recovery/reproducibility diagnostics, offline conformance/scenario/hardening suite).
-- **Proposed** — defined in Quay’s requirements/architecture, not implemented yet (external TA1/TA2/TA3/PASO components, live llama.cpp validation, dedicated evaluator-only channel, trust/attestation, and Linkport contract extensions remain open/external).
+- **Proposed** — defined in Quay’s requirements/architecture, not implemented yet (live llama.cpp validation, dedicated evaluator-only channel, trust/attestation, and Linkport contract extensions remain open).
 - **Gap** — no implementation or contract surface yet; needs a decision or new work.
-- **External** — intentionally outside Linkport and Quay: PASO P2P/overlay, coordination/control algorithms, policy/authority, simulation/TA3, etc.
+- **External** — intentionally outside Quay/Linkport core: coordination/control, policy/authority, simulation/evaluation, transport, etc.
 
 ## Related products
 
 - Linkport (contract/ports/endpoint/conformance): <https://github.com/LatentLink/linkport>
-- PASO (external Partition-Aware Sparse Operation P2P/overlay): <https://github.com/LatentLink/paso>
 - Upstream DICE context: <https://github.com/LatentLink/latentlink-dice>

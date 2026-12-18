@@ -91,7 +91,7 @@ Add one row per completed task/milestone: date, requirement IDs verified, comman
 ## 2026-12-18 — Post-M6 H0 audit baseline, decisions, and requirements
 
 - Captured the full frontier systems/DICE audit verbatim at `docs/planning/audits/2026-12-18-full-systems-dice-audit.md` (machine-local absolute path normalized).
-- Created the non-droppable audit traceability ledger (`docs/planning/audit-traceability.md`), post-M6 roadmap (`ROADMAP-POST-M6.md`, H0–H5), Linkport northbound impact (`docs/planning/linkport-northbound-impact.md`), external/deployment gap registry (`docs/planning/external-deployment-gaps.md`), and remediation integration map (`docs/planning/remediation-integration-map.md`).
+- Created the non-droppable audit traceability ledger (`docs/planning/audit-traceability.md`), post-M6 roadmap (`ROADMAP-POST-M6.md`, H0–H5), Linkport northbound impact (`docs/planning/linkport-northbound-impact.md`), external/deployment gap registry (now `coord/docs/external-deployment-gaps.md`), and remediation integration map (`docs/planning/remediation-integration-map.md`).
 - Two read-only frontier reviews validated audit capture/Linkport impact; capture/mapping defects were fixed (L5 reversibility/RT-54, B3 drift ownership, AUD-P4 paradigm assumption, non-ID observations, requirement-assignment table, H2 decoupling from Linkport, Option B default, visibility-mechanism correction, L1 adapter result-mapping scope).
 - H0 decisions recorded in `docs/architecture/decisions/ADR-0004-post-m6-assurance-semantics.md` (control recorded/applied, scope/reversible containment, atomic context path, cache receipt/HTTP refusal default, unknown resource Option B, mechanical visibility split, trust/skew/lifecycle bounds, shared host/deadlines, `cmd/quay` scope, Linkport H4 amendments IF-17/IF-18).
 - Added canonical requirements `RT-48`–`RT-54`, `ENG-16`–`ENG-17`, `IF-17`–`IF-18`; updated DICE coverage matrix §2.11 and open questions 37–42.
@@ -191,7 +191,7 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 
 ## 2026-12-18 — External gap registry cleanup (lean DICE boundaries + generic extras)
 
-- Rewrote [external-deployment-gaps.md](external-deployment-gaps.md) into three clear categories:
+- Rewrote `coord/docs/external-deployment-gaps.md` into three clear categories:
   - DICE-stack external responsibilities (TA1/TA2/TA3, PASO, authority/policy, ground-truth separation, trust/revocation, telemetry/repro export, rogue signal, human mission/oversight interface).
   - Deployment/operator responsibilities (conditional host-local service security, per-agent credentials, live llama.cpp compatibility, keep-alive/thermal/VRAM policy, data-at-rest encryption/retention, release/CI maintenance).
   - Generic productization/extras (external wire schemas, typed deep-hook Linkport port, dedicated evaluator channel mechanism, direct P2P service-port streaming, remote attestation, purpose-rights records, local model artifact registry, approval/notification UI, broader cmd/quay service hardening).
@@ -203,15 +203,15 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 
 ## 2026-12-18 — External component/repository map documented
 
-- Added [external-component-map.md](external-component-map.md): per-component DICE stack placement, integration/use points, standalone/reusable repo and package recommendations (`muster`, `helm`, `sandtable`, `mandate`, `vouch`, `beacon`, `bridge`, `drydock`, `governor`, `keyring`, `keel`, `bollard`, plus optional `curtain`/`chart`/`conduit`/`sounding`), concerns, battlefield role, and standalone/prosumer reuse notes.
-- Linked from [external-deployment-gaps.md](external-deployment-gaps.md) and [planning Home](Home.md); no Quay/Linkport core boundary changes.
+- Added `coord/docs/external-component-map.md`: per-component DICE stack placement, integration/use points, standalone/reusable repo and package recommendations (`muster`, `helm`, `sandtable`, `mandate`, `vouch`, `beacon`, `bridge`, `drydock`, `governor`, `keyring`, `keel`, `bollard`, plus optional `curtain`/`chart`/`conduit`/`sounding`), concerns, battlefield role, and standalone/prosumer reuse notes.
+- Linked from `coord/docs/external-deployment-gaps.md` and [planning Home](Home.md); no Quay/Linkport core boundary changes.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (43 Markdown files + 7 checker tests).
 
 
 ## 2026-12-18 — Edge device composition design and per-repo seed docs
 
-- Added [edge-device-composition.md](../architecture/edge-device-composition.md): core vs external `cmd/*` ownership, single-entrypoint/single-binary (Convoy) vs sidecar/remote modes, schema-versioned node manifest/config, Hugging Face/Drydock model preparation path (safetensors/config/tokenizer/template/convert/offline cache), device profiles (laptop/drone/submarine), and recommended optimal approach.
-- Added [external-repos/Home.md](external-repos/Home.md) with recommended repo work order and 17 per-repo seed docs (`drydock`, `convoy`, `beacon`, `mandate`, `vouch`, `muster`, `helm`, `sandtable`, `bridge`, `keyring`, `keel`, `governor`, `bollard`, `sounding`, `curtain`, `chart`, `conduit`) ready to move into each future repo docs vault.
+- Added `coord/docs/edge-device-composition.md`: core vs external `cmd/*` ownership, single-entrypoint/single-binary (Convoy) vs sidecar/remote modes, schema-versioned node manifest/config, Hugging Face/Drydock model preparation path (safetensors/config/tokenizer/template/convert/offline cache), device profiles (laptop/drone/submarine), and recommended optimal approach.
+- Added `coord/docs/external-repos/Home.md` with recommended repo work order and 17 per-repo seed docs (`drydock`, `convoy`, `beacon`, `mandate`, `vouch`, `muster`, `helm`, `sandtable`, `bridge`, `keyring`, `keel`, `governor`, `bollard`, `sounding`, `curtain`, `chart`, `conduit`) ready to move into each future repo docs vault.
 - Linked from architecture/planning Home, external component map, and external gaps registry.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (62 Markdown files + 7 checker tests).
 
@@ -219,7 +219,7 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 ## 2026-12-18 — Frontier validation of external repo proposals and corrections
 
 - Read-only frontier audit verdict: **CONDITIONAL** before corrections; proposal boundary discipline/DICE preservation largely sound, but blocked on provider wire protocol/v1 embedded-only, PASO v0/bridge gaps, node-manifest/descriptor mismatch, and work-order prerequisites.
-- Corrections applied across [edge-device-composition.md](../architecture/edge-device-composition.md), [external-repos/Home.md](external-repos/Home.md), all seed docs, [external-component-map.md](external-component-map.md), and [external-deployment-gaps.md](external-deployment-gaps.md):
+- Corrections applied across `coord/docs/edge-device-composition.md`, `coord/docs/external-repos/Home.md`, all seed docs, `coord/docs/external-component-map.md`, and `coord/docs/external-deployment-gaps.md`:
   - v1 provider modes are embedded/in-process only; sidecar/remote require Order-0 provider protocol/ADR. Corrected control-apply (Quay binding method not port), trust signals (host-local Quay methods; binding emits TrustProvider northbound), runtime telemetry (`Host.Telemetry()` poll-only; endpoint EventSink export; runtime export seam pending), and Quay seam limits (host secret boundary, immutable runtime config, no pluggable KV store).
   - Added expanded Order-0 contract decisions: Linkport rogue signal/single drainer/peer identity/control-apply/runtime telemetry/deep-hook/provider protocol; Quay model-artifact OQ-26 + adapter-derived descriptors; PASO v0 transport + P2P-22/23/24 bridge gaps + egress gate. Muster consumes Linkport CoordinationPort through endpoint; Convoy owns single drainer and egress gate; deferred PASO-dependent paths.
   - Rewrote node manifest sketch with `models[]`/`agents[]`, complete runtime mapping, explicit engine `subprocess`/`http_external` mode, required descriptor fields, adapter-validated descriptors; clarified literal single binary vs bundle/OCI with out-of-process llama-server; removed non-existent `quay validate/run` claim.
@@ -234,7 +234,7 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Created docs vaults in the sibling `drydock/docs`, `convoy/docs`, and `beacon/docs` repo directories from Quay external seed/component/gap/edge-device-composition sources.
 - Frontier validation: Drydock PASS; Convoy/Beacon CONDITIONAL; fixes applied (Convoy validate/probe split + manifest fields/cross-artifact/seams; Beacon EventSink/AuditEvents direction + Source=runtime poll/dedup/gap + repro limits; Drydock OQ-26/cache/prosumer/spec; AGENTS/planned links/proposed ADR; Quay architecture manifest sketch corrected).
 - Frontier follow-up approved removal after remaining consistency fixes; fixed Drydock validate/probe wording, Beacon roadmap Phase-1/BC-REQ-013 ordering/open-question, Convoy YAML comments/semantics, and Quay architecture manifest sketch (Convoy `docs/reference/node-manifest.md` authoritative).
-- Removed `docs/planning/external-repos/{drydock,convoy,beacon}.md`; updated `external-repos/Home.md` work-order/table/migration convention with migrated repo pointers; retained cross-repo index rows in `external-component-map.md`/`external-deployment-gaps.md`.
+- Removed `docs/planning/external-repos/{drydock,convoy,beacon}.md`; updated `coord/docs/external-repos/Home.md` work-order/table/migration convention with migrated repo pointers; retained cross-repo index rows in `external-component-map.md`/`external-deployment-gaps.md`.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (60 Markdown files + 7 checker tests). New repo docs vaults: frontmatter and relative-link/path checks passed (16/18/16 files); no implementation/tests exist yet.
 
 ## 2026-12-18 — Mandate/Vouch/Lookout docs migrated out of Quay planning
@@ -248,8 +248,16 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Frontier follow-up: PASS on all three (remaining low nits fixed: roadmap coverage number, requirement traceability citations, precise EventSink slot wording).
 - Reviewer hardening applied: scoped own-module imports in archtest/depguard (core vs adapters/cmd/tools/root; adapters cannot import cmd/tools/root/linkport endpoint), Quay-parity stdlib exclusions, unknown-package flagging, exact synthetic violation-set assertions, complete depguard smoke cases/fixtures, fail-closed empty coverage profile, and tailored SECURITY scope.
 - Local verification in each new repo: `task check` passed (including 11 depguard smoke cases); `task cover` 89.5% (threshold 75.0%, tools/archtest only); `task vuln` clean; `task docs:links` passed (17 Markdown files + 7 checker tests).
-- Removed `docs/planning/external-repos/{mandate,vouch,lookout}.md`; updated `external-repos/Home.md` work-order/migrated/seed tables and `coord` repository map/coordination rules.
+- Removed `docs/planning/external-repos/{mandate,vouch,lookout}.md`; updated `coord/docs/external-repos/Home.md` work-order/migrated/seed tables and `coord` repository map/coordination rules.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (57 Markdown files + 7 checker tests).
+
+## 2026-12-18 — Quay-only cleanup: LatentLink wordmark banner, README trim, external planning moved to coord
+
+- Replaced the custom Quay banner mark/giant wordmark with the LatentLink linked double-L mark and LatentLink wordmark paths from `.github/assets/images/latentlink-banner.svg`, recolored to Quay's teal/emerald palette, with Quay-specific title/eyebrow/headline/subhead/footer text and unchanged text sizes; regenerated `assets/images/quay-banner.png`.
+- Removed the README "How it fits" section; tightened Quay docs/Home to describe Quay's role and removed external planning links.
+- Moved external planning out of Quay into `coord/docs/`: `external-deployment-gaps.md`, `external-component-map.md`, `edge-device-composition.md`, and the remaining `external-repos/` seed docs (muster/helm/sandtable/bridge/keyring/keel/governor/bollard/sounding/curtain/chart/conduit); updated moved-doc links and `coord` README/AGENTS pointers.
+- Removed moved-doc links from Quay README/docs/roadmaps/tasks/audit traceability; historical planning evidence now references the coord paths as code spans.
+- Verification: Quay `GOTOOLCHAIN=go1.27.5 task docs:links` passed (41 Markdown files + 7 checker tests); coord local Markdown link scan passed; `quay-banner.svg` rendered to `quay-banner.png` with `rsvg-convert`.
 
 ## Related notes
 

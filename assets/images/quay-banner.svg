@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 500" role="img" aria-labelledby="title desc">
   <title id="title">Quay — local inference runtime and engine seam</title>
-  <desc id="desc">Quay banner: docked inference-stage mark and wordmark on a deep teal-to-emerald gradient with subtle quay-pier lattice and warm amber edge accents.</desc>
+  <desc id="desc">Quay banner: LatentLink linked double-L mark and wordmark on a deep teal-to-emerald gradient with subtle latent-node lattice.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#031718"/>
@@ -11,61 +11,66 @@
       <stop offset="0" stop-color="#5EEAD4" stop-opacity="0.26"/>
       <stop offset="1" stop-color="#5EEAD4" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="markWhite" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="markBlue" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#FFFFFF"/>
       <stop offset="1" stop-color="#D1FAE5"/>
     </linearGradient>
-    <linearGradient id="markTeal" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="markCyan" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#99F6E4"/>
       <stop offset="1" stop-color="#14B8A6"/>
-    </linearGradient>
-    <linearGradient id="markAmber" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FDE68A"/>
-      <stop offset="1" stop-color="#F59E0B"/>
     </linearGradient>
     <linearGradient id="wordGrad" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#FFFFFF"/>
       <stop offset="1" stop-color="#D1FAE5"/>
     </linearGradient>
+    <linearGradient id="dotGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5EEAD4"/>
+      <stop offset="1" stop-color="#14B8A6"/>
+    </linearGradient>
     <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#5EEAD4"/>
-      <stop offset="0.55" stop-color="#F59E0B"/>
+      <stop offset="0.55" stop-color="#14B8A6"/>
       <stop offset="1" stop-color="#0F766E"/>
     </linearGradient>
   </defs>
   <rect width="1600" height="500" fill="url(#bg)"/>
   <rect width="1600" height="500" fill="url(#glow)"/>
   <rect width="1600" height="5" fill="url(#edge)"/>
-  <!-- restrained quay-pier + inference-node lattice -->
-  <g opacity="0.16" fill="none" stroke="#99F6E4" stroke-width="2">
+  <!-- restrained latent-node lattice -->
+  <g opacity="0.18" fill="none" stroke="#99F6E4" stroke-width="2">
     <circle cx="1290" cy="120" r="5"/><circle cx="1380" cy="175" r="5"/><circle cx="1480" cy="130" r="4"/>
     <circle cx="1230" cy="220" r="4"/><circle cx="1360" cy="260" r="5"/><circle cx="1485" cy="235" r="5"/>
     <circle cx="1270" cy="340" r="4"/><circle cx="1410" cy="330" r="5"/><circle cx="1510" cy="370" r="4"/>
     <path d="M1290 120 L1380 175 L1480 130 M1230 220 L1290 120 M1230 220 L1360 260 L1480 130 M1360 260 L1485 235 L1480 130 M1230 220 L1270 340 L1410 330 L1485 235 M1410 330 L1510 370"/>
-    <path d="M1180 300 L1220 300 M1180 326 L1260 326 M1180 352 L1300 352"/>
   </g>
   <g transform="translate(96 70)">
-    <text x="0" y="0" font-family="Open Sans, Inter, ui-sans-serif, sans-serif" font-size="16" font-weight="700" letter-spacing="4" fill="#99F6E4" opacity="0.92">LOCAL INFERENCE RUNTIME · ENGINE SEAM</text>
+    <text x="0" y="0" font-family="Open Sans, Inter, ui-sans-serif, sans-serif" font-size="16" font-weight="700" letter-spacing="4" fill="#99F6E4" opacity="0.9">LOCAL INFERENCE RUNTIME · ENGINE SEAM</text>
   </g>
-  <!-- docked inference-stage mark -->
-  <g transform="translate(100 132)">
-    <rect x="0" y="0" width="180" height="180" rx="38" fill="#032B2A" stroke="#5EEAD4" stroke-opacity="0.35" stroke-width="2"/>
-    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M 42 132 H 138" stroke="url(#markWhite)" stroke-width="9"/>
-      <path d="M 52 132 V 82 M 90 132 V 68 M 128 132 V 82" stroke="url(#markTeal)" stroke-width="8"/>
-      <path d="M 50 67 H 130 M 60 48 H 120" stroke="url(#markWhite)" stroke-width="12" opacity="0.95"/>
-      <path d="M 72 97 H 108" stroke="url(#markAmber)" stroke-width="10"/>
-      <circle cx="42" cy="132" r="5" fill="#FDE68A"/>
-      <circle cx="138" cy="132" r="5" fill="#FDE68A"/>
+  <g transform="translate(100 132) scale(0.78)">
+    <g transform="translate(128 128) skewX(-8) translate(-128 -128)" fill="none" stroke-linecap="butt" stroke-linejoin="round">
+      <path d="M 88 42 L 88 166 L 180 166" stroke="url(#markBlue)" stroke-width="34"/>
+      <path d="M 176 214 L 176 90 L 84 90" stroke="url(#markCyan)" stroke-width="28"/>
     </g>
   </g>
-  <g transform="translate(338 126)">
-    <text x="0" y="118" font-family="Open Sans, Inter, ui-sans-serif, sans-serif" font-size="142" font-weight="800" letter-spacing="8" fill="url(#wordGrad)">Quay</text>
+  <g transform="translate(336 118) scale(1.0)">
+    <g fill="#FFFFFF">
+    <path d="M58.9492 160 70.5889 77.1914H92.9619L83.864 141.9316H115.7527L113.2109 160Z"/>
+    <path d="M162.6602 94.6934Q174.8379 94.6934 180.8453 100.7256Q186.8528 106.7578 185.281 117.916L179.3691 160H164.0195L160.968 151.5039H160.5149Q157.3147 154.9023 154.157 157.0264Q150.9993 159.1504 147.1796 160.1416Q143.3599 161.1328 138.0356 161.1328Q129.6528 161.1328 124.8171 156.0352Q119.9814 150.9375 121.4612 140.4023Q122.9126 130.0938 130.7502 125.1094Q138.5879 120.125 152.21 119.502L162.9646 119.1621L163.092 118.2559Q163.6938 113.9512 161.8247 112.1387Q159.9556 110.3262 156.3872 110.3262Q152.5923 110.3262 147.7318 111.6572Q142.8713 112.9883 137.8799 115.084L133.5327 100.4707Q139.48 97.6387 146.7087 96.166Q153.9375 94.6934 162.6602 94.6934ZM161.3645 131.3398 156.2314 131.5664Q150.0859 131.793 147.3566 133.6904Q144.6272 135.5879 144.1316 139.0996Q143.6714 142.3848 145.2078 143.9424Q146.7441 145.5 149.6328 145.5Q153.6543 145.5 156.8722 142.9512Q160.0901 140.4023 160.6636 136.3242Z"/>
+    <path d="M225.1721 143.6309Q228.1741 143.6309 230.7548 143.0078Q233.3354 142.3848 236.1887 141.4219L233.916 157.5645Q230.0715 159.1504 225.8837 160.1416Q221.6958 161.1328 215.4087 161.1328Q209.1782 161.1328 204.693 159.1787Q200.2078 157.2246 198.2537 152.3818Q196.2996 147.5391 197.5173 138.873L201.2344 112.4219H193.4746L194.7419 103.416L205.5745 96.4492L213.1926 82.9688H227.6926L225.8872 95.8262H241.6333L239.2969 112.4219H223.5508L220.0461 137.4004Q219.1682 143.6309 225.1721 143.6309Z"/>
+    <path d="M279.8535 94.6934Q293.9004 94.6934 301.0017 102Q308.103 109.3066 306.0356 124.0332L304.6479 133.8887H265.0562Q264.6313 138.9297 267.6616 142.1582Q270.6919 145.3867 277.4888 145.3867Q283.4927 145.3867 288.6718 144.1973Q293.8508 143.0078 299.5291 140.5156L297.2917 156.4316Q292.3003 158.8672 286.6504 160Q281.0005 161.1328 272.6177 161.1328Q262.9321 161.1328 255.7706 157.6777Q248.6091 154.2227 245.239 146.9727Q241.8689 139.7227 243.4619 128.3379Q245.0903 116.7832 250.103 109.335Q255.1157 101.8867 262.7551 98.29Q270.3945 94.6934 279.8535 94.6934ZM278.5295 109.7598Q274.6213 109.7598 271.6406 112.2236Q268.6599 114.6875 267.4705 119.9551H286.5017Q287.0398 115.707 285.0503 112.7334Q283.0608 109.7598 278.5295 109.7598Z"/>
+    <path d="M359.832 94.6934Q369.7441 94.6934 375.2454 100.3008Q380.7466 105.9082 379.012 118.2559L373.1426 160H350.9961L355.9167 124.9961Q356.8159 118.5957 355.4318 115.3389Q354.0476 112.082 349.9695 112.082Q343.6824 112.082 340.8114 117.208Q337.9404 122.334 336.5952 131.9062L332.6445 160H310.498L319.5181 95.8262H336.2271L338.0325 104.3223H338.8821Q342.5212 99.791 347.7782 97.2422Q353.0352 94.6934 359.832 94.6934Z"/>
+    <path d="M418.9456 143.6309Q421.9475 143.6309 424.5282 143.0078Q427.1089 142.3848 429.9622 141.4219L427.6895 157.5645Q423.845 159.1504 419.6571 160.1416Q415.4692 161.1328 409.1821 161.1328Q402.9517 161.1328 398.4664 159.1787Q393.9812 157.2246 392.0271 152.3818Q390.073 147.5391 391.2908 138.873L395.0078 112.4219H387.248L388.5154 103.416L399.3479 96.4492L406.9661 82.9688H421.4661L419.6606 95.8262H435.4067L433.0703 112.4219H417.3242L413.8196 137.4004Q412.9417 143.6309 418.9456 143.6309Z"/>
+    <path d="M436.8672 160 448.5068 77.1914H470.8799L461.782 141.9316H493.6707L491.1289 160Z"/>
+    <path d="M531.3599 95.8262 522.3398 160H500.1934L509.2134 95.8262Z"/>
+    <path d="M584.1367 94.6934Q594.0488 94.6934 599.55 100.3008Q605.0513 105.9082 603.3167 118.2559L597.4473 160H575.3008L580.2214 124.9961Q581.1206 118.5957 579.7365 115.3389Q578.3523 112.082 574.2742 112.082Q567.9871 112.082 565.1161 117.208Q562.2451 122.334 560.8999 131.9062L556.9492 160H534.8027L543.8228 95.8262H560.5317L562.3372 104.3223H563.1868Q566.8259 99.791 572.0829 97.2422Q577.3398 94.6934 584.1367 94.6934Z"/>
+    <path d="M644.1565 71.8672 639.2854 106.5312Q638.7402 110.4395 637.7561 115.2256Q636.772 120.0117 635.5967 123.9199H636.0498Q637.6357 121.9375 640.0394 118.9355Q642.4431 115.9336 644.3052 113.9512L661.2407 95.8262H685.936L659.8389 123.127L678.332 160H653.0137L642.1953 137.0039L634.2302 142.498L631.7734 160H609.5137L621.8967 71.8672Z"/>
+    <path d="M524.2798 68.4333 535.1689 79.7969 521.0796 91.1604 510.1904 79.7969Z" fill="#FFFFFF"/>
+</g>
   </g>
   <text x="100" y="408" font-family="Open Sans, Inter, ui-sans-serif, sans-serif" font-size="30" font-weight="600" fill="#D1FAE5">One local runtime for heterogeneous inference engines</text>
   <text x="100" y="450" font-family="Open Sans, Inter, ui-sans-serif, sans-serif" font-size="18" fill="#99F6E4" opacity="0.9">engine adapters · sessions · scheduling · containment · telemetry · DICE-aligned research</text>
   <g opacity="0.5">
     <line x1="100" y1="466" x2="1500" y2="466" stroke="#99F6E4" stroke-width="1"/>
   </g>
-  <text x="1500" y="488" text-anchor="end" font-family="Open Sans, Inter, ui-sans-serif, sans-serif" font-size="13" fill="#99F6E4" opacity="0.82">quay · local inference · engine-verified</text>
+  <text x="1500" y="488" text-anchor="end" font-family="Open Sans, Inter, ui-sans-serif, sans-serif" font-size="13" fill="#99F6E4" opacity="0.8">quay · local inference · engine-verified</text>
 </svg>

@@ -147,7 +147,7 @@ The 2026-12-18 full systems/DICE audit and H0 decisions ([ADR-0004](../architect
 | Direct endpoint containment pairing/scope and non-destructive release | IF-17, IF-18 (accepted H4 Linkport amendments) | `§06`/`§09` | H4 |
 | Redaction degradation (`AUD-E3`), prompt-cache effective config (`AUD-L7`), deadlines (`AUD-L9`), telemetry reservations (`AUD-R1`), recovery dynamics (`AUD-R2`/`E5`), closed-provider errors (`AUD-E4`), conformance declaration-vs-enforcement (`AUD-L2`/`B3`/`B5`/`P4`), shared host (`AUD-P2`) | existing RT/ENG requirements strengthened under H1–H3 | `§00`–`§09` | H1–H3 |
 
-External/deployment items remain external in [external-deployment-gaps.md](../planning/external-deployment-gaps.md); no DICE thresholds are hard-coded and `certification_claim: none` remains.
+External/deployment items remain external; no DICE thresholds are hard-coded and `certification_claim: none` remains.
 
 **H4 implementation note:** external/deployment gap registry expanded with DICE layers/touchpoints/owners/triggers/audit links/boundary classification; optional thin `cmd/quay` composition-root CLI implemented (mock/llamacpp-http, explicit wiring/no daemon/no network listener); accepted Linkport IF-17/IF-18 containment propagation/release implemented locally (Linkport `13ae054`/`787228a`/`3e103d7`, gates passed) with optional Quay binding hooks; Linkport is published; Quay pins `v0.0.0-20261218153052-9533559aafb6` and wires composition `Options.Containment`. See [Verification Evidence](../planning/evidence.md) H4 entry.
 

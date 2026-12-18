@@ -45,7 +45,7 @@ What the summary shows:
 
 `cmd/quay` never starts a daemon or network listener; it composes, optionally runs one interaction, emits this JSON summary, and shuts down. It is a smoke-level proof of composition and endpoint interaction, not a diagnostics/telemetry dump or certification claim. Useful flags: `-engine mock|llamacpp-http`, `-profile`, `-adaptor-id`, `-agent-id`, `-model-id`, `-model-version`, `-model-hash`, `-context-window`, `-prompt` (`-h` prints flags). Errors go to stderr with non-zero exit codes; prompts/secrets are not logged. Exit code `2` is invalid usage/configuration; `1` is runtime/startup/interaction failure.
 
-See [ADR-0004 §8](decisions/ADR-0004-post-m6-assurance-semantics.md) and [External and Deployment Gaps](../planning/external-deployment-gaps.md) for deployment scope and external service hardening.
+See [ADR-0004 §8](decisions/ADR-0004-post-m6-assurance-semantics.md) for deployment scope and external service hardening.
 
 ## 2. Embedded composition and shared host
 
