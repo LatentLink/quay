@@ -74,6 +74,12 @@ type Budget struct {
 	Policy      string
 	DropStale   bool
 	DropTainted bool
+	// KeepStale/KeepTainted are used by the atomic generate-with-context path:
+	// stale/tainted hygiene is enabled by default there unless the caller
+	// explicitly opts into retaining them. Assemble/Compact honor DropStale/
+	// DropTainted directly.
+	KeepStale   bool
+	KeepTainted bool
 }
 
 // Assembly is the result of assembling context under a budget.
@@ -333,6 +339,18 @@ func (s *Store) Quarantine() {
 	s.quarantined = true
 	for i := range s.entries {
 		s.entries[i].Tainted = true
+	}
+}
+
+// Release clears the local data-quarantine marker while preserving entries.
+// It clears taint flags that were set by quarantine so explicitly released
+// context remains usable; destructive removal still requires Wipe.
+func (s *Store) Release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quarantined = false
+	for i := range s.entries {
+		s.entries[i].Tainted = false
 	}
 }
 

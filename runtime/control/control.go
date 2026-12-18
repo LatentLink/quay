@@ -41,6 +41,7 @@ type Outcome string
 
 const (
 	OutcomeApplied     Outcome = "applied"
+	OutcomeRecorded    Outcome = "recorded"
 	OutcomeRefused     Outcome = "refused"
 	OutcomeUnsupported Outcome = "unsupported"
 )
@@ -221,7 +222,7 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 			ID: id, Property: property, Description: description, Payload: cloneMap(message.Payload),
 			Version: version, Provenance: message.Provenance, UpdatedAt: now,
 		}
-		result = Result{Outcome: OutcomeApplied, Hook: "expectation", Version: version}
+		result = Result{Outcome: OutcomeRecorded, Hook: "expectation", Version: version}
 	case KindInvariance:
 		id, _ := payloadString(message.Payload, "id")
 		property, _ := payloadString(message.Payload, "property")
@@ -242,7 +243,7 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 			ID: id, Property: property, Value: value, Version: version,
 			Provenance: message.Provenance, UpdatedAt: now,
 		}
-		result = Result{Outcome: OutcomeApplied, Hook: "invariance", Version: version}
+		result = Result{Outcome: OutcomeRecorded, Hook: "invariance", Version: version}
 	case KindRoleUpdate:
 		name, _ := payloadString(message.Payload, "name")
 		definition, _ := payloadString(message.Payload, "definition")
@@ -256,7 +257,7 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 			s.roleHistory = appendBounded(s.roleHistory, cloneRole(s.role), maxHistoryPerKey)
 		}
 		s.role = RoleVersion{Name: name, Definition: definition, Version: version, Provenance: message.Provenance, UpdatedAt: now}
-		result = Result{Outcome: OutcomeApplied, Hook: "role", Version: version}
+		result = Result{Outcome: OutcomeRecorded, Hook: "role", Version: version}
 	case KindControlTarget:
 		name, _ := payloadString(message.Payload, "name")
 		value, _ := payloadString(message.Payload, "value")
@@ -279,7 +280,7 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 			s.targetHistory[name] = appendBounded(s.targetHistory[name], cloneTarget(existing), maxHistoryPerKey)
 		}
 		s.targets[name] = TargetVersion{Name: name, Value: value, Hook: hook, Version: version, Provenance: message.Provenance, UpdatedAt: now}
-		result = Result{Outcome: OutcomeApplied, Hook: "control_target", Version: version}
+		result = Result{Outcome: OutcomeRecorded, Hook: "control_target", Version: version}
 	case KindIntervention:
 		hook, _ := payloadString(message.Payload, "hook")
 		if hook != "" && !capabilities[hook] {
@@ -291,7 +292,9 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 			result = refuse("intervention requires reason")
 			break
 		}
-		result = Result{Outcome: OutcomeApplied, Hook: "intervention"}
+		// No actuation boundary is implemented here; recording an applied
+		// outcome without an effect would misstate the audit result.
+		result = Result{Outcome: OutcomeUnsupported, Hook: hook, Reason: "intervention has no supported actuation effect; nothing was applied"}
 	case KindMissionContext:
 		intent, _ := payloadString(message.Payload, "intent")
 		role, _ := payloadString(message.Payload, "role")
@@ -302,7 +305,7 @@ func (s *State) Apply(message Message, capabilities map[string]bool) (Result, Ev
 		}
 		version := s.mission.Version + 1
 		s.mission = MissionContext{Intent: intent, Role: role, Notes: notes, Version: version, Provenance: message.Provenance, UpdatedAt: now}
-		result = Result{Outcome: OutcomeApplied, Hook: "mission_context", Version: version}
+		result = Result{Outcome: OutcomeRecorded, Hook: "mission_context", Version: version}
 	case KindFallback, KindAbort:
 		result = Result{Outcome: OutcomeApplied, Hook: string(message.Kind)}
 	default:
@@ -377,7 +380,7 @@ func (s *State) RollbackRole(version uint64, provenance engine.Provenance) (Resu
 		restored.Provenance = provenance
 		restored.UpdatedAt = s.now()
 		s.role = restored
-		result := Result{Outcome: OutcomeApplied, Hook: "role.rollback", Version: restored.Version}
+		result := Result{Outcome: OutcomeRecorded, Hook: "role.rollback", Version: restored.Version}
 		s.appendEventLocked(Event{
 			Kind: Kind("runtime.role.rollback"), Outcome: result.Outcome, Hook: result.Hook,
 			Reason: fmt.Sprintf("restored role version %d", version), Provenance: provenance, Timestamp: s.now(),
@@ -428,7 +431,7 @@ func (s *State) RollbackTarget(name string, version uint64, provenance engine.Pr
 		restored.Provenance = provenance
 		restored.UpdatedAt = s.now()
 		s.targets[name] = restored
-		result := Result{Outcome: OutcomeApplied, Hook: "control_target.rollback", Version: restored.Version}
+		result := Result{Outcome: OutcomeRecorded, Hook: "control_target.rollback", Version: restored.Version}
 		s.appendEventLocked(Event{
 			Kind: Kind("runtime.control_target.rollback"), Outcome: result.Outcome, Hook: result.Hook,
 			Reason: fmt.Sprintf("restored target %q version %d", name, version), Provenance: provenance, Timestamp: s.now(),
@@ -603,8 +606,11 @@ func (s *State) Restore(snapshot Snapshot) error {
 // model descriptor. Steering is additionally capability-gated on open/deep
 // profiles that declare it.
 func SupportedHooks(descriptor engine.ModelDescriptor) []string {
+	// Only hooks with an implemented runtime-local effect/record are declared:
+	// intervention has no actuation boundary yet and is intentionally omitted so
+	// manifests do not advertise it as applied.
 	hooks := []string{
-		"expectation", "invariance", "role", "control_target", "intervention",
+		"expectation", "invariance", "role", "control_target",
 		"fallback", "abort", "mission_context", "context", "memory",
 	}
 	if descriptor.Profile.AllowsDeepHooks() {

@@ -53,6 +53,8 @@ These are the findings where northbound Linkport behavior/contracts create a str
 - Backward compatible: existing subjects without hook keep current behavior; Quay binding implements hook and delegates to new Quay scope containment.
 - Conformance additions: hook invocation/scope/refusal/audit cases + mutant where endpoint latch succeeds but hook was not called.
 
+**H0 decision (ADR-0004 §9):** accepted for H4 (`IF-17`) after a Linkport-repo ADR/requirements update; Quay-local `RT-49` + binding default scope containment closes AUD-L4/E1 without waiting on it.
+
 **Seamless Quay integration point:** Quay binding already owns `SessionScope` and runtime host; implementing the optional hook at the binding boundary lets endpoint containment atomically target all runtime sessions for that agent. No change to `InteractionRequest` or memory ports required.
 
 **Why it may be required:** Without it, containment pairing depends on every caller/composition path remembering to call Quay binding after Endpoint.Contain; direct calls silently leave Quay sessions active. This is the exact seam for L4/E1.
@@ -72,7 +74,9 @@ These are the findings where northbound Linkport behavior/contracts create a str
   - optionally calls Quay binding release hook (scope-level) to return runtime containment to active without wiping data.
 - Alternative if Linkport keeps deregistration-only recovery: document explicitly that northbound containment release is destructive to service/lease registration, and keep Quay `Session.Recover` separate; but audit L5/E2 remains a UX/Policy-Resistance risk.
 
-**Seamless Quay integration point:** `runtime.Session.Recover`/new `runtime.Host.RecoverScope` and reversible data quarantine release; Linkport endpoint release calls binding hook to clear Quay session/scope containment. This is an H4 amendment after Quay-local `RT-54`; H2 does not wait on it.
+**H0 decision (ADR-0004 §9):** accepted for H4 (`IF-18`) after a Linkport-repo ADR/requirements update; Quay-local reversible `RT-54` closes AUD-L5/E2 without waiting on it.
+
+**Seamless Quay integration point:** `runtime.Host.ReleaseScope`/`ReleaseScopeQuarantine` and reversible data quarantine release; Linkport endpoint release calls binding hook to clear Quay session/scope containment. This is an H4 amendment after Quay-local `RT-54`; H2 does not wait on it.
 
 ### 2.3 Explicit unknown resource usage semantics (`AUD-E6`)
 
@@ -87,6 +91,8 @@ These are the findings where northbound Linkport behavior/contracts create a str
 - Option A (Linkport contract/schema amendment, H4 if selected): add explicit unknown representation, e.g. `usage_known: bool` (default true for compatibility; `additionalProperties:false` in schema must be relaxed) or optional `usage` with validation that unknown does not satisfy enforcement. Update `schemas/resource-budget.schema.json`, `tools/schemagen`, `contract/schema/types_gen.go`/`schemas_gen.go`, fixtures, `ValidateResourceBudget`, endpoint enforcement/reporting/audit/events, conformance, docs. A command with unknown budget usage for a required service must fail closed rather than passing.
 - H0 recommendation: choose Option B for H1 (Quay-local fail-closed) and keep Option A as an H4 extension only if explicit report-level unknown state is required; decide error category in H0.
 
+**H0 decision (ADR-0004 §5/§9):** Option B is the H1 default (no Linkport schema change; structured `degraded`/`RESOURCE_USAGE_UNKNOWN` provider error). Option A schema/contract extension is deferred to H4 only if report-level unknown state is required.
+
 ### 2.4 Control outcome acknowledgement (`AUD-L3`, optional)
 
 **Current Linkport code:** `ports/driving.go` `LocalControlPort` only `SendControlMessage`/`ReceiveControlMessages`; `contract.ControlMessage` has free-form `Kind`/`Payload`; no result/outcome port/schema. Quay binding `ApplyControl` returns runtime `ControlResult` only to local callers.
@@ -95,11 +101,15 @@ These are the findings where northbound Linkport behavior/contracts create a str
 - Add a control outcome/acknowledgement contract/event (e.g., `ControlResult`/`control_decision` event with message ID, outcome `applied|recorded|refused|unsupported`, reason, hook) or keep outcome in audit/telemetry payloads if external controller uses Quay binding directly.
 - Not required to stop Quay returning false `applied`; required only if northbound caller needs structured control outcomes without coupling to Quay facade. Note `KindFallback`/`KindAbort` already route to real containment; RT-48 should distinguish those from record-only kinds and pure no-op `KindIntervention`.
 
+**H0 decision (ADR-0004 §1/§9):** Quay-side recorded/applied/unsupported outcomes close AUD-L3/D3. A structured northbound control-result contract remains a deferred H4 candidate.
+
 ### 2.5 Trust evidence scope/time (`AUD-L8`, `AUD-B4`, optional/likely)
 
 **Current Linkport code/schema:** `TrustEvidence` has `evidence_id`, `identity_ref`, `attestation_ref`, `credential_status`, `revocation_ref`, `quarantined`, `provenance` — no scope key or observed-at timestamp; `TrustProvider` is per endpoint/binding and `enforceCommandReadiness` requires `credential_status == valid` and `!quarantined` for effectful commands with `identity_required`.
 - Quay can fix runtime-local trust scope/skew/refusal telemetry without Linkport change by scoping runtime evidence per `SessionScope`/binding and returning endpoint-scoped evidence from `TrustProvider`. `endpoint.Options` already has one `TrustProvider` per endpoint, and enforcement/evidence reporting are per-endpoint.
 - **Default: defer Linkport trust scope/time fields.** Adding `scope`/`observed_at` to `TrustEvidence` is only justified if multi-agent-per-endpoint becomes a requirement; currently one endpoint/binding per agent is the model. H3 trust hardening is therefore Quay-local and not blocked on Linkport.
+
+**H0 decision (ADR-0004 §7/§9):** Quay-local trust scoping/skew/re-anchor/refusal telemetry closes AUD-L8/B4/D5 now; per-scope runtime trust boundaries are required whenever shared host is enabled. Linkport `TrustEvidence` scope/time fields are deferred to H4 unless multi-agent-per-endpoint becomes a requirement.
 
 ### 2.6 Already-open Linkport contract extensions (no new amendment now)
 

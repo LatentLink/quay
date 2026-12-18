@@ -62,8 +62,8 @@ func (a *Adapter) Invalidate(ctx context.Context, key string) error {
 	return nil
 }
 
-func (a *Adapter) memorySession(ctx context.Context) (*runtime.Session, error) {
-	return a.host.OpenSession(ctx, a.memoryRef)
+func (a *Adapter) memorySession(ctx context.Context) (*runtime.AgentSession, error) {
+	return a.host.OpenAgentSession(ctx, a.memoryRef)
 }
 
 func memoryEntryFromArtifact(artifact runtime.MemoryArtifact) contract.MemoryEntry {

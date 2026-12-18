@@ -337,8 +337,8 @@ func TestM4ControlCapabilityGatingPerBoundModel(t *testing.T) {
 		ID: "o1", Kind: runtime.ControlKindIntervention, Provenance: prov,
 		Payload: map[string]any{"reason": "steer", "hook": "steering"},
 	})
-	if err != nil || result.Outcome != runtime.ControlOutcomeApplied {
-		t.Fatalf("open-bound ApplyControl(steering) = %+v, %v, want applied", result, err)
+	if err != nil || result.Outcome != runtime.ControlOutcomeUnsupported {
+		t.Fatalf("open-bound ApplyControl(steering) = %+v, %v, want unsupported (no actuation boundary)", result, err)
 	}
 	probeEvents := len(host.Telemetry().Events(runtime.TelemetryFilter{EventType: "probe"}))
 	if _, err := session.ApplyControl(t.Context(), runtime.ControlMessage{

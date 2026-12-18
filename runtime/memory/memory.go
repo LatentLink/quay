@@ -300,6 +300,38 @@ func (s *Store) Quarantine() {
 	}
 }
 
+// Release clears the local data-quarantine marker while preserving artifacts.
+// It clears taint flags set by quarantine; destructive removal still requires
+// Wipe.
+func (s *Store) Release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.quarantined = false
+	for key, artifact := range s.artifacts {
+		if artifact.Tainted {
+			artifact.Tainted = false
+			artifact.UpdatedAt = s.now()
+			s.artifacts[key] = artifact
+		}
+	}
+}
+
+// ResolveConflict clears the sticky cross-source conflict marker on the
+// current artifact after an explicit resolution/correction; it preserves the
+// artifact value/version history.
+func (s *Store) ResolveConflict(key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	artifact, ok := s.artifacts[key]
+	if !ok || artifact.Invalidated {
+		return ErrNotFound
+	}
+	artifact.Conflict = false
+	artifact.UpdatedAt = s.now()
+	s.artifacts[key] = artifact
+	return nil
+}
+
 // Wipe clears all artifacts and clears the quarantine flag.
 func (s *Store) Wipe() {
 	s.mu.Lock()

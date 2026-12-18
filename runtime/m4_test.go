@@ -55,14 +55,14 @@ func TestM4ControlContainmentIsolationAndTelemetry(t *testing.T) {
 		ID: "c1", Kind: runtime.ControlKindRoleUpdate, Provenance: prov,
 		Payload: map[string]any{"name": "scout", "definition": "observe and report"},
 	})
-	if err != nil || result.Outcome != runtime.ControlOutcomeApplied || sessionA.Role().Version != 1 {
+	if err != nil || result.Outcome != runtime.ControlOutcomeRecorded || sessionA.Role().Version != 1 {
 		t.Fatalf("ApplyControl(role) = %+v, %v, role=%+v", result, err, sessionA.Role())
 	}
 	result, err = sessionA.ApplyControl(t.Context(), runtime.ControlMessage{
 		ID: "c2", Kind: runtime.ControlKindControlTarget, Provenance: prov,
 		Payload: map[string]any{"name": "steering_vec", "value": "role", "hook": "steering"},
 	})
-	if err != nil || result.Outcome != runtime.ControlOutcomeApplied || result.Version != 1 {
+	if err != nil || result.Outcome != runtime.ControlOutcomeRecorded || result.Version != 1 {
 		t.Fatalf("ApplyControl(target) = %+v, %v", result, err)
 	}
 	if target, ok := sessionA.Target("steering_vec"); !ok || target.Value != "role" {
@@ -75,7 +75,7 @@ func TestM4ControlContainmentIsolationAndTelemetry(t *testing.T) {
 		t.Fatalf("ApplyControl(target2) = %v", err)
 	}
 	result, err = sessionA.RollbackTarget("steering_vec", 1, prov)
-	if err != nil || result.Outcome != runtime.ControlOutcomeApplied || result.Version != 3 {
+	if err != nil || result.Outcome != runtime.ControlOutcomeRecorded || result.Version != 3 {
 		t.Fatalf("RollbackTarget() = %+v, %v", result, err)
 	}
 	if target, ok := sessionA.Target("steering_vec"); !ok || target.Value != "role" {

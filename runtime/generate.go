@@ -156,6 +156,66 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (re
 	return result, nil
 }
 
+// GenerateWithContext is the shipped atomic context-assemble-and-generate
+// path: it opens/uses the request session, assembles agent-visible context
+// under the configured budget/policy with stale/tainted hygiene enabled by
+// default (set KeepStale/KeepTainted to opt out), excludes evaluator-only
+// entries, folds assembled messages and degradation metadata into the existing
+// generate path, and returns the generation result with assembly degradation
+// appended. It does not own a controller/agent loop or auto-write turns back
+// into session history.
+func (h *Host) GenerateWithContext(ctx context.Context, request engine.GenerateRequest, budget ContextBudget) (engine.GenerationResult, error) {
+	if err := engine.ContextError(ctx, "generate_with_context"); err != nil {
+		return engine.GenerationResult{}, err
+	}
+	if err := request.Validate(); err != nil {
+		return engine.GenerationResult{}, err
+	}
+	session, err := h.OpenSession(ctx, SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope})
+	if err != nil {
+		return engine.GenerationResult{}, err
+	}
+	budget = h.contextBudget(budget)
+	if !budget.KeepStale {
+		budget.DropStale = true
+	}
+	if !budget.KeepTainted {
+		budget.DropTainted = true
+	}
+	assembly, unresolvedRefs, err := session.AssembleContextWithRefs(ctx, budget, request.Session.ContextRefs)
+	if err != nil {
+		return engine.GenerationResult{}, err
+	}
+	unresolved := make([]string, 0, len(unresolvedRefs))
+	for _, ref := range unresolvedRefs {
+		unresolved = append(unresolved, string(ref))
+	}
+	session.emitSessionTelemetry(TelemetryEvent{
+		EventType: "context_assembled", Severity: "info", Visibility: TelemetryVisibilityAgent,
+		RequestID: request.RequestID, Provenance: request.Provenance,
+		Payload: map[string]any{
+			"kept_tokens": assembly.KeptTokens, "discarded_tokens": assembly.DiscardedTokens,
+			"filtered_tokens": assembly.FilteredTokens, "estimated": assembly.EstimatedTokenCounts,
+			"degradation_count": len(assembly.Degradation), "message_count": len(assembly.Messages),
+			"unresolved_refs": len(unresolved), "context_refs_checked": len(request.Session.ContextRefs),
+		},
+	})
+	if len(assembly.Messages) > 0 {
+		contextMessages := make([]engine.Message, 0, len(assembly.Messages)+len(request.Context))
+		contextMessages = append(contextMessages, assembly.Messages...)
+		contextMessages = append(contextMessages, request.Context...)
+		request.Context = contextMessages
+	}
+	result, err := h.Generate(ctx, request)
+	if err != nil {
+		return engine.GenerationResult{}, err
+	}
+	if len(assembly.Degradation) > 0 {
+		result.Stats.Degradation = append(slices.Clone(result.Stats.Degradation), slices.Clone(assembly.Degradation)...)
+	}
+	return result, nil
+}
+
 func (s *Session) emitGenerationOutcome(eventType string, err error, requestID engine.RequestID, turnID engine.TurnID, provenance engine.Provenance, result *engine.GenerationResult) {
 	payload := map[string]any{}
 	severity := "info"

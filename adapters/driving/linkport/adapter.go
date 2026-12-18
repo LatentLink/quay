@@ -204,7 +204,7 @@ func (a *Adapter) Interact(ctx context.Context, request contract.InteractionRequ
 			Version: request.Provenance.Version,
 		},
 	}
-	result, err := a.host.Generate(ctx, generateRequest)
+	result, err := a.host.GenerateWithContext(ctx, generateRequest, runtime.ContextBudget{})
 	if err != nil {
 		return contract.InteractionResult{}, a.mapEngineError("agent_interaction", "AGENT_INTERACTION_ERROR", err)
 	}

@@ -19,7 +19,7 @@ func TestControlStateApplyGatesHistoryRollback(t *testing.T) {
 		ID: "m1", Kind: control.KindRoleUpdate, Provenance: prov,
 		Payload: map[string]any{"name": "scout", "definition": "observe and report"},
 	}, capabilities)
-	if err != nil || role1.Outcome != control.OutcomeApplied || role1.Version != 1 || event.Sequence != 1 {
+	if err != nil || role1.Outcome != control.OutcomeRecorded || role1.Version != 1 || event.Sequence != 1 {
 		t.Fatalf("Apply(role1) = %+v, %+v, %v", role1, event, err)
 	}
 	role2, _, err := state.Apply(control.Message{
@@ -30,7 +30,7 @@ func TestControlStateApplyGatesHistoryRollback(t *testing.T) {
 		t.Fatalf("Apply(role2) = %+v, %v, history=%+v", role2, err, state.RoleHistory())
 	}
 	rolled, err := state.RollbackRole(1, prov)
-	if err != nil || rolled.Outcome != control.OutcomeApplied || rolled.Version != 3 || state.Role().Definition != "observe and report" {
+	if err != nil || rolled.Outcome != control.OutcomeRecorded || rolled.Version != 3 || state.Role().Definition != "observe and report" {
 		t.Fatalf("RollbackRole() = %+v, %v, role=%+v", rolled, err, state.Role())
 	}
 

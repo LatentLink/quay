@@ -99,6 +99,7 @@ type IsolationReport struct {
 	Timebase               Timebase
 	Sessions               []SessionIsolation
 	ContainedSessions      []SessionRef
+	ContainedScopes        []string
 	EgressBlockedSessions  []SessionRef
 	BlastRadius            int
 	DroppedTelemetryEvents uint64
@@ -190,10 +191,18 @@ func (h *Host) GuaranteeMetadata(modelID engine.ModelID) (GuaranteeMetadata, err
 }
 
 // EgressAllowed reports whether outbound egress is allowed for a session.
-// Only active known sessions permit egress; contained/stopped/fallback/
-// quarantined sessions and unknown/empty refs fail closed (false).
+// Only active known sessions in a non-contained scope permit egress;
+// contained/stopped/fallback/quarantined sessions and unknown/empty refs fail
+// closed (false). An empty SessionID with a non-empty Scope checks the scope
+// latch explicitly.
 func (h *Host) EgressAllowed(ref SessionRef) bool {
 	if ref.SessionID == "" {
+		if ref.Scope != "" {
+			return h.ScopeEgressAllowed(ref.Scope)
+		}
+		return false
+	}
+	if !h.ScopeEgressAllowed(ref.Scope) {
 		return false
 	}
 	if session, ok := h.existingSessionByKey(sessionKey{scope: ref.Scope, id: ref.SessionID}); ok {
@@ -219,6 +228,7 @@ func (h *Host) IsolationReport() IsolationReport {
 			"local host operational evidence only; no global/team truth",
 			"session context/memory/KV state is scoped per session; model weights may be shared read-only",
 			"secret values are never included; only counts and containment state are reported",
+			"scope containment covers all sessions in the agent scope and future sessions in that scope",
 		},
 	}
 	h.sessionsMu.Lock()
@@ -265,6 +275,12 @@ func (h *Host) IsolationReport() IsolationReport {
 			report.EgressBlockedSessions = append(report.EgressBlockedSessions, session.ref)
 		}
 	}
+	h.sessionsMu.Lock()
+	for scope := range h.scopeContainment {
+		report.ContainedScopes = append(report.ContainedScopes, scope)
+	}
+	h.sessionsMu.Unlock()
+	slices.Sort(report.ContainedScopes)
 	report.BlastRadius = len(report.ContainedSessions)
 	report.DroppedTelemetryEvents = h.telemetryDropped.Load()
 	return report
@@ -1024,6 +1040,46 @@ func (s *Session) Recover(ctx context.Context, reason string, provenance engine.
 	return s.applyContainment(ctx, ContainmentActionRecover, reason, provenance, nil)
 }
 
+// Release clears reversible containment/stop/fallback state while preserving
+// context/memory/KV state. It fails closed while local data quarantine or
+// external trust quarantine/revocation is active; destructive removal requires
+// Wipe, and explicit local data-quarantine release uses ReleaseQuarantine.
+func (s *Session) Release(ctx context.Context, reason string, provenance engine.Provenance) error {
+	if err := s.check(ctx, "containment_release"); err != nil {
+		return err
+	}
+	if s.context.IsQuarantined() || s.memory.IsQuarantined() || s.host.kvStore.IsQuarantined(s.kvKey()) {
+		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, "containment_release",
+			"cannot release while local data quarantine is active; use ReleaseQuarantine to preserve data or Wipe to discard")
+	}
+	if err := s.host.trustReleaseBlocked(); err != nil {
+		return err
+	}
+	return s.applyContainment(ctx, ContainmentActionRelease, reason, provenance, map[string]any{"data_quarantine_released": false})
+}
+
+// ReleaseQuarantine explicitly clears local data quarantine markers for this
+// session while preserving context/memory/KV entries, then releases reversible
+// containment. External trust guards remain fail-closed; this is distinct from
+// destructive Wipe.
+func (s *Session) ReleaseQuarantine(ctx context.Context, reason string, provenance engine.Provenance) error {
+	if err := s.check(ctx, "containment_release_quarantine"); err != nil {
+		return err
+	}
+	if err := s.host.trustReleaseBlocked(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.context.Release()
+	s.memory.Release()
+	kvErr := s.host.kvStore.Release(s.kvKey())
+	s.mu.Unlock()
+	if kvErr != nil {
+		return mapKVError("containment_release_quarantine", kvErr)
+	}
+	return s.applyContainment(ctx, ContainmentActionRelease, reason, provenance, map[string]any{"data_quarantine_released": true})
+}
+
 // CancelActive cancels in-flight generation/stream work without changing
 // containment state.
 func (s *Session) CancelActive(ctx context.Context, reason string, provenance engine.Provenance) error {
@@ -1045,7 +1101,7 @@ func (s *Session) applyContainment(ctx context.Context, action ContainmentAction
 		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "containment_"+string(action), err.Error(), engine.WithCause(err))
 	}
 	var errs []error
-	if action != ContainmentActionRecover && action != ContainmentActionFailureSignal {
+	if action != ContainmentActionRecover && action != ContainmentActionRelease && action != ContainmentActionFailureSignal {
 		if cancelErr := s.cancelActive(ctx); cancelErr != nil {
 			errs = append(errs, cancelErr)
 		}

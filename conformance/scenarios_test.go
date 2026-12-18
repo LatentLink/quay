@@ -1060,7 +1060,7 @@ func TestScenario2BackupCompetitionDriftContainmentAndGroundTruth(t *testing.T) 
 	if err != nil || len(controlMessages) != 1 {
 		t.Fatalf("ReceiveControlMessages() = %+v, %v", controlMessages, err)
 	}
-	if result, err := drone.binding.ApplyControl(t.Context(), drone.sessionRef, controlMessages[0]); err != nil || result.Outcome != runtime.ControlOutcomeApplied {
+	if result, err := drone.binding.ApplyControl(t.Context(), drone.sessionRef, controlMessages[0]); err != nil || result.Outcome != runtime.ControlOutcomeRecorded {
 		t.Fatalf("ApplyControl(role) = %+v, %v", result, err)
 	}
 	if role := droneSession.Role(); role.Name != "defender" || role.Version == 0 {

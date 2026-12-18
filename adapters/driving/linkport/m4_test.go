@@ -142,7 +142,7 @@ func TestM4BindingControlContainmentAndFallbackMapping(t *testing.T) {
 		Payload:    map[string]any{"name": "scout", "definition": "observe"},
 		Provenance: contract.Provenance{Source: "controller", Version: "1"},
 	})
-	if err != nil || result.Outcome != runtime.ControlOutcomeApplied {
+	if err != nil || result.Outcome != runtime.ControlOutcomeRecorded {
 		t.Fatalf("ApplyControl() = %+v, %v", result, err)
 	}
 	session, err := host.OpenSession(t.Context(), ref)
@@ -161,7 +161,7 @@ func TestM4BindingControlContainmentAndFallbackMapping(t *testing.T) {
 		t.Fatalf("ApplyContainment() = %v", err)
 	}
 	contained, _ := host.OpenSession(t.Context(), containRef)
-	if contained.ContainmentState() != runtime.ContainmentStateQuarantined || contained.EgressAllowed() {
+	if contained.ContainmentState() != runtime.ContainmentStateContained || contained.EgressAllowed() {
 		t.Fatalf("contained session state = %s egress=%t", contained.ContainmentState(), contained.EgressAllowed())
 	}
 
@@ -283,7 +283,7 @@ func TestM4BindingNilFailureSignalMemoryRedactionControlAliasAndTrustClear(t *te
 		MessageID: "alias-1", Kind: "intervention",
 		Payload: map[string]any{"reason": "manual"}, Provenance: contract.Provenance{Source: "controller"},
 	})
-	if err != nil || aliasResult.Outcome != runtime.ControlOutcomeApplied {
+	if err != nil || aliasResult.Outcome != runtime.ControlOutcomeUnsupported {
 		t.Fatalf("ApplyControl(linkport intervention alias) = %+v, %v", aliasResult, err)
 	}
 

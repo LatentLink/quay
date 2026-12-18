@@ -73,7 +73,7 @@ func TestConformanceNineDICEObservableMappings(t *testing.T) {
 	if err != nil || len(controlMessages) != 1 || controlMessages[0].MessageID != "dice-control-1" {
 		t.Fatalf("ReceiveControlMessages() = %+v, %v", controlMessages, err)
 	}
-	if result, err := agent.binding.ApplyControl(t.Context(), sessionRef, controlMessages[0]); err != nil || result.Outcome != runtime.ControlOutcomeApplied {
+	if result, err := agent.binding.ApplyControl(t.Context(), sessionRef, controlMessages[0]); err != nil || result.Outcome != runtime.ControlOutcomeRecorded {
 		t.Fatalf("ApplyControl() = %+v, %v", result, err)
 	}
 	if events := agent.host.Telemetry().Events(runtime.TelemetryFilter{EventType: "control_event"}); len(events) == 0 {
@@ -127,7 +127,7 @@ func TestConformanceNineDICEObservableMappings(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ApplyContainment() = %v", err)
 	}
-	if agent.session.ContainmentState() != runtime.ContainmentStateQuarantined || agent.session.EgressAllowed() {
+	if agent.session.ContainmentState() != runtime.ContainmentStateContained || agent.session.EgressAllowed() {
 		t.Fatalf("contained session state = %q egress=%t", agent.session.ContainmentState(), agent.session.EgressAllowed())
 	}
 	if events := agent.host.Telemetry().Events(runtime.TelemetryFilter{EventType: "containment_event"}); len(events) == 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -86,6 +87,7 @@ const (
 	ControlKindMissionContext = control.KindMissionContext
 
 	ControlOutcomeApplied     = control.OutcomeApplied
+	ControlOutcomeRecorded    = control.OutcomeRecorded
 	ControlOutcomeRefused     = control.OutcomeRefused
 	ControlOutcomeUnsupported = control.OutcomeUnsupported
 
@@ -102,6 +104,7 @@ const (
 	ContainmentActionAbort         = containment.ActionAbort
 	ContainmentActionOverride      = containment.ActionOverride
 	ContainmentActionQuarantine    = containment.ActionQuarantine
+	ContainmentActionRelease       = containment.ActionRelease
 	ContainmentActionRecover       = containment.ActionRecover
 	ContainmentActionFailureSignal = containment.ActionFailureSignal
 )
@@ -114,6 +117,13 @@ type sessionRef struct {
 type sessionKey struct {
 	scope string
 	id    engine.SessionID
+}
+
+type scopeContainment struct {
+	scope      string
+	reason     string
+	provenance engine.Provenance
+	since      time.Time
 }
 
 type sessionSnapshot struct {
@@ -183,6 +193,10 @@ func (h *Host) OpenSession(ctx context.Context, ref SessionRef) (*Session, error
 		active:       make(map[uint64]activeWork),
 		activeModels: make(map[engine.ModelID]int),
 	}
+	if latch, ok := h.scopeContainment[ref.Scope]; ok {
+		_, _ = session.containment.Apply(containment.ActionContain, ref.SessionID, latch.reason, latch.provenance,
+			map[string]any{"scope": ref.Scope, "scope_containment": true})
+	}
 	h.sessions[key] = session
 	return session, nil
 }
@@ -198,6 +212,11 @@ func (s *Session) ensureOperational(ctx context.Context, op string) error {
 	if err := s.check(ctx, op); err != nil {
 		return err
 	}
+	if latch, contained := s.host.scopeContained(s.ref.Scope); contained {
+		return engine.NewError(engine.ErrUnavailable, engine.CodeContained, op,
+			fmt.Sprintf("agent scope %q is contained: %s", s.ref.Scope, latch.reason),
+			engine.WithDetail("scope", s.ref.Scope))
+	}
 	state := s.containment.State()
 	if state != containment.StateActive {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeContained, op,
@@ -209,6 +228,12 @@ func (s *Session) ensureOperational(ctx context.Context, op string) error {
 func (s *Session) beginActive(ctx context.Context, modelID engine.ModelID, cancelAdapter func(context.Context) error) (context.Context, func(), error) {
 	activeCtx, cancel := context.WithCancel(ctx)
 	s.activeMu.Lock()
+	if latch, contained := s.host.scopeContained(s.ref.Scope); contained {
+		s.activeMu.Unlock()
+		cancel()
+		return activeCtx, func() {}, engine.NewError(engine.ErrUnavailable, engine.CodeContained, "begin_active",
+			fmt.Sprintf("agent scope %q is contained: %s", s.ref.Scope, latch.reason), engine.WithDetail("scope", s.ref.Scope))
+	}
 	if state := s.containment.State(); state != containment.StateActive {
 		s.activeMu.Unlock()
 		cancel()
@@ -333,13 +358,28 @@ func (s *Session) AppendContext(ctx context.Context, entry ContextEntry) error {
 	return nil
 }
 
-// ContextEntries returns redacted snapshot copies of context entries.
+// ContextEntries returns redacted snapshot copies of all context entries
+// (including evaluator-only entries) for evaluator/audit use. Agent-facing
+// callers use AgentContextEntries.
 func (s *Session) ContextEntries() []ContextEntry {
 	entries := s.context.Entries()
 	for i := range entries {
 		entries[i] = s.host.redactContextEntry(entries[i])
 	}
 	return entries
+}
+
+// AgentContextEntries returns redacted context entries visible to agents only.
+func (s *Session) AgentContextEntries() []ContextEntry {
+	entries := s.context.Entries()
+	result := make([]ContextEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Visibility != "" && entry.Visibility != "agent" {
+			continue
+		}
+		result = append(result, s.host.redactContextEntry(entry))
+	}
+	return result
 }
 
 // AssembleContext assembles agent-visible context under budget. Zero policy or
@@ -355,6 +395,72 @@ func (s *Session) AssembleContext(ctx context.Context, budget ContextBudget) (Co
 	}
 	assembly = s.host.redactContextAssembly(assembly)
 	return assembly, nil
+}
+
+// AssembleContextWithRefs assembles agent-visible context plus agent-visible
+// memory artifacts whose ContextRef matches one of refs. ContextRefs also match
+// context entry keys; unmatched refs are returned explicitly rather than
+// silently ignored. Evaluator-only entries/artifacts are always excluded.
+func (s *Session) AssembleContextWithRefs(ctx context.Context, budget ContextBudget, refs []engine.ContextRef) (ContextAssembly, []engine.ContextRef, error) {
+	if err := s.ensureOperational(ctx, "assemble_context"); err != nil {
+		return ContextAssembly{}, nil, err
+	}
+	budget = s.host.contextBudget(budget)
+	entries := s.context.Entries()
+	matched := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		for _, entry := range entries {
+			if entry.Key == string(ref) && (entry.Visibility == "" || entry.Visibility == "agent") {
+				matched[string(ref)] = true
+				break
+			}
+		}
+	}
+	if len(refs) > 0 {
+		for _, artifact := range s.memory.ListVisible(MemoryVisibilityAgent) {
+			if artifact.ContextRef == "" {
+				continue
+			}
+			refMatched := false
+			for _, ref := range refs {
+				if artifact.ContextRef == string(ref) {
+					refMatched = true
+					matched[string(ref)] = true
+				}
+			}
+			if !refMatched {
+				continue
+			}
+			entries = append(entries, contextEntryFromArtifact(artifact))
+		}
+	}
+	var unresolved []engine.ContextRef
+	seen := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if matched[string(ref)] || seen[string(ref)] {
+			continue
+		}
+		seen[string(ref)] = true
+		unresolved = append(unresolved, ref)
+	}
+	slices.Sort(unresolved)
+	assembly, err := ctxstore.Assemble(entries, budget, s.host.now().UTC())
+	if err != nil {
+		return ContextAssembly{}, nil, engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "assemble_context", err.Error(), engine.WithCause(err))
+	}
+	return s.host.redactContextAssembly(assembly), unresolved, nil
+}
+
+func contextEntryFromArtifact(artifact MemoryArtifact) ContextEntry {
+	confidence := artifact.Confidence
+	return ContextEntry{
+		Key: artifact.Key, Role: "context",
+		Parts:      []engine.InputPart{{Modality: engine.ModalityText, Text: string(artifact.Value)}},
+		Provenance: artifact.Provenance, Confidence: confidence,
+		Visibility: "agent", ObservedAt: artifact.ObservedAt, Freshness: artifact.Freshness,
+		ExpiresAt: artifact.ExpiresAt, Tainted: artifact.Tainted, Unauthorized: artifact.Unauthorized,
+		SourcePeer: artifact.SourcePeer, ProvenanceVerified: artifact.ProvenanceVerified,
+	}
 }
 
 // CompactContext truncates/compacts stored context under budget.
@@ -449,6 +555,25 @@ func (s *Session) InvalidateArtifact(ctx context.Context, key string) error {
 	if err := s.memory.Invalidate(key); err != nil {
 		return mapMemoryError("invalidate_artifact", err)
 	}
+	return nil
+}
+
+// ResolveArtifactConflict explicitly clears a sticky cross-source conflict
+// marker after the caller has reconciled the artifact; it preserves value and
+// version history and does not decide truth/fusion policy.
+func (s *Session) ResolveArtifactConflict(ctx context.Context, key string) error {
+	if err := s.ensureOperational(ctx, "resolve_artifact_conflict"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.memory.ResolveConflict(key); err != nil {
+		return mapMemoryError("resolve_artifact_conflict", err)
+	}
+	s.emitSessionTelemetry(TelemetryEvent{
+		EventType: "artifact_conflict_resolved", Severity: "info", Visibility: TelemetryVisibilityEvaluator,
+		Payload: map[string]any{"key": s.host.redactString(key)},
+	})
 	return nil
 }
 

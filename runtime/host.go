@@ -60,6 +60,7 @@ type Host struct {
 	handles          map[engine.ModelHandle]engine.ModelID
 	sessionsMu       sync.Mutex
 	sessions         map[sessionKey]*Session
+	scopeContainment map[string]scopeContainment
 	scheduler        *scheduler.Scheduler
 	accountant       *resources.Accountant
 }
@@ -67,12 +68,13 @@ type Host struct {
 // NewHost constructs a runtime host with explicit options.
 func NewHost(opts ...Option) (*Host, error) {
 	h := &Host{
-		config:        normalizeConfig(DefaultConfig()),
-		now:           time.Now,
-		models:        make(map[engine.ModelID]*modelEntry),
-		handles:       make(map[engine.ModelHandle]engine.ModelID),
-		sessions:      make(map[sessionKey]*Session),
-		steeringCache: make(map[string]bool),
+		config:           normalizeConfig(DefaultConfig()),
+		now:              time.Now,
+		models:           make(map[engine.ModelID]*modelEntry),
+		handles:          make(map[engine.ModelHandle]engine.ModelID),
+		sessions:         make(map[sessionKey]*Session),
+		scopeContainment: make(map[string]scopeContainment),
+		steeringCache:    make(map[string]bool),
 	}
 	for _, opt := range opts {
 		if opt != nil {

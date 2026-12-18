@@ -42,6 +42,7 @@ const (
 	ActionAbort         Action = "abort"
 	ActionOverride      Action = "override"
 	ActionQuarantine    Action = "quarantine"
+	ActionRelease       Action = "release"
 	ActionRecover       Action = "recover"
 	ActionFailureSignal Action = "failure_signal"
 )
@@ -146,7 +147,7 @@ func (c *Controller) Status() (State, bool) {
 func isValidAction(action Action) bool {
 	switch action {
 	case ActionContain, ActionStop, ActionCancel, ActionFallback, ActionAbort,
-		ActionOverride, ActionQuarantine, ActionRecover, ActionFailureSignal:
+		ActionOverride, ActionQuarantine, ActionRelease, ActionRecover, ActionFailureSignal:
 		return true
 	default:
 		return false
@@ -176,18 +177,18 @@ func (c *Controller) Apply(action Action, sessionID engine.SessionID, reason str
 		next = StateFallback
 	case ActionQuarantine:
 		next = StateQuarantined
-	case ActionRecover:
+	case ActionRelease, ActionRecover:
 		next = StateActive
 	default: // cancel and failure_signal record events without changing state
 		next = c.state
 	}
-	if action == ActionRecover && reason == "" {
-		return Event{}, errors.New("containment: recover reason must not be empty")
+	if (action == ActionRecover || action == ActionRelease) && reason == "" {
+		return Event{}, fmt.Errorf("containment: %s reason must not be empty", action)
 	}
 	if next != StateActive && action != ActionCancel && action != ActionFailureSignal && reason == "" {
 		return Event{}, fmt.Errorf("containment: %s reason must not be empty", action)
 	}
-	if action != ActionCancel && action != ActionFailureSignal && action != ActionRecover && c.incidentID == "" {
+	if action != ActionCancel && action != ActionFailureSignal && action != ActionRecover && action != ActionRelease && c.incidentID == "" {
 		c.incidentSeq++
 		c.incidentID = fmt.Sprintf("incident-%d", c.incidentSeq)
 	}
@@ -219,9 +220,9 @@ func (c *Controller) Apply(action Action, sessionID engine.SessionID, reason str
 	if len(c.events) > c.maxEvents {
 		c.events = slices.Clone(c.events[len(c.events)-c.maxEvents:])
 	}
-	if action == ActionRecover && next == StateActive {
-		// Incident remains attached to the recovery event; new incidents get a
-		// fresh id after recovery.
+	if (action == ActionRecover || action == ActionRelease) && next == StateActive {
+		// Incident remains attached to the recovery/release event; new incidents
+		// get a fresh id after recovery/release.
 		c.incidentID = ""
 	}
 	return cloneEvent(event), nil

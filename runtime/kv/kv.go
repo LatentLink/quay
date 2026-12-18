@@ -331,6 +331,34 @@ func (s *Store) writeQuarantineMarkerLocked(sessionID engine.SessionID) error {
 	return nil
 }
 
+// Release clears a session's local data-quarantine marker/checkpoint flags
+// while preserving handles and checkpoints. Destructive removal still requires
+// Wipe.
+func (s *Store) Release(sessionID engine.SessionID) error {
+	if sessionID == "" {
+		return errors.New("kv: session id must not be empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.quarantined, sessionID)
+	for i := range s.checkpoints[sessionID] {
+		if !s.checkpoints[sessionID][i].Quarantined {
+			continue
+		}
+		s.checkpoints[sessionID][i].Quarantined = false
+		if err := s.writeFileLocked(sessionID, s.checkpoints[sessionID][i]); err != nil {
+			return err
+		}
+	}
+	if s.dir != "" {
+		marker := filepath.Join(s.sessionDir(sessionID), quarantineMarker)
+		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("kv: remove quarantine marker: %w", err)
+		}
+	}
+	return nil
+}
+
 // Wipe deletes all handles and checkpoints for a session and clears quarantine.
 func (s *Store) Wipe(sessionID engine.SessionID) error {
 	s.mu.Lock()

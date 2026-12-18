@@ -99,15 +99,28 @@ func (a *Adapter) ApplyControl(ctx context.Context, session runtime.SessionRef, 
 	return result, nil
 }
 
-// ApplyContainment maps a Linkport ContainmentRequest onto full runtime session
-// quarantine (stop/cancel active work, reject new work, block egress) so the
-// endpoint's latch is propagated southbound by the composition/controller.
+// ApplyContainment maps a Linkport ContainmentRequest onto reversible runtime
+// containment (cancel active work, reject new work, block egress) without
+// destroying local data; Linkport's request has no quarantine flag, so the
+// default is reversible containment. Destructive quarantine/wipe remains an
+// explicit runtime/operator action.
 func (a *Adapter) ApplyContainment(ctx context.Context, session runtime.SessionRef, request contract.ContainmentRequest) error {
+	provenance := engine.Provenance{Source: request.Provenance.Source, Version: request.Provenance.Version}
+	if strings.TrimSpace(string(session.SessionID)) == "" {
+		scope := strings.TrimSpace(session.Scope)
+		if scope == "" {
+			scope = a.sessionScope
+		}
+		if err := a.host.ContainScope(ctx, scope, request.Reason, provenance); err != nil {
+			return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
+		}
+		return nil
+	}
 	target, err := a.host.OpenSession(ctx, a.resolveSessionRef(session))
 	if err != nil {
 		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 	}
-	if err := target.QuarantineSession(ctx, request.Reason, engine.Provenance{Source: request.Provenance.Source, Version: request.Provenance.Version}); err != nil {
+	if err := target.Contain(ctx, request.Reason, provenance); err != nil {
 		return a.mapEngineError("containment", "CONTAINMENT_ERROR", err)
 	}
 	return nil
@@ -148,8 +161,11 @@ func (a *Adapter) resolveSessionRef(session runtime.SessionRef) runtime.SessionR
 	if session.SessionID == "" {
 		session.SessionID = a.memoryRef.SessionID
 	}
+	// Containment/control targets default to the adapter's configured agent
+	// scope, not only the endpoint memory session, so all sessions belonging to
+	// the agent are covered.
 	if session.Scope == "" {
-		session.Scope = a.memoryRef.Scope
+		session.Scope = a.sessionScope
 	}
 	return session
 }
