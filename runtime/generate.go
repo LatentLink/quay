@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/LatentLink/quay/engine"
 	"github.com/LatentLink/quay/runtime/measure"
@@ -15,7 +16,7 @@ import (
 
 // Generate runs a non-streaming generation request through the selected engine
 // adapter.
-func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (engine.GenerationResult, error) {
+func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (result engine.GenerationResult, err error) {
 	if err := engine.ContextError(ctx, "generate"); err != nil {
 		return engine.GenerationResult{}, err
 	}
@@ -41,13 +42,52 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (en
 	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
 		return engine.GenerationResult{}, err
 	}
+	if err := session.checkModelBinding("generate", entry.descriptor.ID); err != nil {
+		return engine.GenerationResult{}, err
+	}
+	lease, err := h.acquireAdmission(ctx, "generate", request)
+	if err != nil {
+		return engine.GenerationResult{}, err
+	}
+	var failure *engine.Error
+	failureHandle := request.ModelHandle
+	failureRef := SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope}
+	failureModel := entry.descriptor.ID
+	defer func() {
+		if failure != nil {
+			h.handleEngineFailure(context.WithoutCancel(ctx), failureModel, failureHandle, failureRef, failure)
+		}
+	}()
+	defer lease.Release()
+	accountStart := h.now()
+	sessionID := request.Session.SessionID
+	scope := request.Session.MemoryScope
+	h.accountant.RecordStart(sessionID, scope)
+	defer func() {
+		outcome := measure.OutcomeCompleted
+		code := ""
+		usage := engine.Usage{}
+		if err != nil {
+			outcome = outcomeForError(err)
+			code = errorCode(err)
+		} else {
+			usage = result.Stats.Usage
+		}
+		h.accountant.RecordFinish(sessionID, scope, outcome, code, usage, h.now().Sub(accountStart))
+	}()
+	execCtx := ctx
+	if !request.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		execCtx, cancel = context.WithDeadline(ctx, request.Deadline)
+		defer cancel()
+	}
 	turnID, err := session.beginStep(request.Session.TurnID)
 	if err != nil {
 		return engine.GenerationResult{}, err
 	}
 	request.Session.TurnID = turnID
 	session.bindModelIfUnset(entry.descriptor.ID)
-	activeCtx, finishActive, err := session.beginActive(ctx, func(c context.Context) error {
+	activeCtx, finishActive, err := session.beginActive(execCtx, entry.descriptor.ID, func(c context.Context) error {
 		return entry.adapter.Cancel(c, engine.CancelRequest{
 			RequestID: request.RequestID, ModelHandle: request.ModelHandle,
 			SessionID: request.Session.SessionID, TurnID: turnID, Reason: "containment",
@@ -68,11 +108,12 @@ func (h *Host) Generate(ctx context.Context, request engine.GenerateRequest) (en
 			"seed_present": request.Config.Seed != nil,
 		},
 	})
-	result, err := entry.adapter.Generate(activeCtx, request)
+	result, err = entry.adapter.Generate(activeCtx, request)
 	if err != nil {
 		mapped := h.redactEngineError(engine.MapError("generate", err))
 		session.finishStep(turnID, outcomeForError(mapped), errorCode(mapped))
 		session.emitGenerationOutcome("generation_error", mapped, request.RequestID, turnID, request.Provenance, nil)
+		failure = mapped
 		return engine.GenerationResult{}, mapped
 	}
 	if err := result.Validate(); err != nil {
@@ -156,7 +197,7 @@ func (s *Session) emitGenerationOutcome(eventType string, err error, requestID e
 }
 
 // Stream starts an incremental generation stream through the selected adapter.
-func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (engine.Stream, error) {
+func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (stream engine.Stream, err error) {
 	if err := engine.ContextError(ctx, "stream"); err != nil {
 		return nil, err
 	}
@@ -182,13 +223,51 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (engi
 	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
 		return nil, err
 	}
+	if err := session.checkModelBinding("stream", entry.descriptor.ID); err != nil {
+		return nil, err
+	}
+	lease, err := h.acquireAdmission(ctx, "stream", request)
+	if err != nil {
+		return nil, err
+	}
+	var failure *engine.Error
+	failureHandle := request.ModelHandle
+	failureRef := SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope}
+	failureModel := entry.descriptor.ID
+	defer func() {
+		if failure != nil {
+			h.handleEngineFailure(context.WithoutCancel(ctx), failureModel, failureHandle, failureRef, failure)
+		}
+	}()
+	accountStart := h.now()
+	sessionID := request.Session.SessionID
+	scope := request.Session.MemoryScope
+	h.accountant.RecordStart(sessionID, scope)
+	execCtx := ctx
+	var execCancel context.CancelFunc
+	if !request.Deadline.IsZero() {
+		execCtx, execCancel = context.WithDeadline(ctx, request.Deadline)
+	}
+	releaseResources := func() {
+		if execCancel != nil {
+			execCancel()
+		}
+		lease.Release()
+	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		releaseResources()
+		h.accountant.RecordFinish(sessionID, scope, outcomeForError(err), errorCode(err), engine.Usage{}, h.now().Sub(accountStart))
+	}()
 	turnID, err := session.beginStep(request.Session.TurnID)
 	if err != nil {
 		return nil, err
 	}
 	request.Session.TurnID = turnID
 	session.bindModelIfUnset(entry.descriptor.ID)
-	activeCtx, finishActive, err := session.beginActive(ctx, func(c context.Context) error {
+	activeCtx, finishActive, err := session.beginActive(execCtx, entry.descriptor.ID, func(c context.Context) error {
 		return entry.adapter.Cancel(c, engine.CancelRequest{
 			RequestID: request.RequestID, ModelHandle: request.ModelHandle,
 			SessionID: request.Session.SessionID, TurnID: turnID, Reason: "containment",
@@ -204,20 +283,31 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (engi
 		RequestID: request.RequestID, TurnID: turnID, Provenance: request.Provenance,
 		Payload: map[string]any{"model_id": entry.descriptor.ID},
 	})
-	stream, err := engine.GenerateStream(activeCtx, entry.adapter, request)
+	adapterStream, err := engine.GenerateStream(activeCtx, entry.adapter, request)
 	if err != nil {
 		err = h.mapError("stream", err)
 		finishActive()
 		session.finishStep(turnID, outcomeForError(err), errorCode(err))
 		session.emitGenerationOutcome("generation_stream_error", err, request.RequestID, turnID, request.Provenance, nil)
+		if structured, ok := engine.AsError(err); ok {
+			failure = structured
+		}
 		return nil, err
 	}
 	return &measuredStream{
-		inner:        newValidatingStream(stream, request),
+		inner:        newValidatingStream(adapterStream, request),
 		session:      session,
 		turnID:       turnID,
 		requestID:    request.RequestID,
 		finishActive: finishActive,
+		host:         h,
+		scope:        scope,
+		startedAt:    accountStart,
+		release:      releaseResources,
+		ctx:          ctx,
+		handle:       request.ModelHandle,
+		modelID:      entry.descriptor.ID,
+		ref:          SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope},
 	}, nil
 }
 
@@ -340,16 +430,20 @@ type measuredStream struct {
 	turnID       engine.TurnID
 	requestID    engine.RequestID
 	finishActive func()
+	host         *Host
+	scope        string
+	startedAt    time.Time
+	release      func()
+	ctx          context.Context
+	handle       engine.ModelHandle
+	modelID      engine.ModelID
+	ref          SessionRef
 	mu           sync.Mutex
 	finished     bool
-	terminal     bool
 }
 
-func (s *measuredStream) finish(outcome measure.Outcome, err error, terminal bool, stats *engine.GenerationStats) {
+func (s *measuredStream) finish(outcome measure.Outcome, err error, _ bool, stats *engine.GenerationStats) {
 	s.mu.Lock()
-	if terminal {
-		s.terminal = true
-	}
 	if s.finished {
 		s.mu.Unlock()
 		return
@@ -363,6 +457,25 @@ func (s *measuredStream) finish(outcome measure.Outcome, err error, terminal boo
 	s.session.finishStep(s.turnID, outcome, code)
 	if s.finishActive != nil {
 		s.finishActive()
+	}
+	if s.release != nil {
+		s.release()
+	}
+	if s.host != nil && s.host.accountant != nil {
+		usage := engine.Usage{}
+		if outcome == measure.OutcomeCompleted && stats != nil {
+			usage = stats.Usage
+		}
+		s.host.accountant.RecordFinish(s.session.ref.SessionID, s.scope, outcome, code, usage, s.host.now().Sub(s.startedAt))
+	}
+	if s.host != nil && err != nil {
+		if structured, ok := engine.AsError(err); ok && (structured.Kind == engine.ErrOOM || structured.Kind == engine.ErrDeviceLost) {
+			ctx := s.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			s.host.handleEngineFailure(context.WithoutCancel(ctx), s.modelID, s.handle, s.ref, structured)
+		}
 	}
 	eventType := "generation_stream_completed"
 	severity := "info"

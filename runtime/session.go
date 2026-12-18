@@ -132,19 +132,20 @@ type sessionSnapshot struct {
 // is safe for concurrent use and never shares memory/context state with other
 // sessions.
 type Session struct {
-	host        *Host
-	ref         SessionRef
-	mu          sync.Mutex
-	context     *ctxstore.Store
-	memory      *memory.Store
-	metrics     *measure.Tracker
-	control     *control.State
-	containment *containment.Controller
-	activeMu    sync.Mutex
-	active      map[uint64]activeWork
-	activeSeq   uint64
-	modelMu     sync.RWMutex
-	modelID     engine.ModelID
+	host         *Host
+	ref          SessionRef
+	mu           sync.Mutex
+	context      *ctxstore.Store
+	memory       *memory.Store
+	metrics      *measure.Tracker
+	control      *control.State
+	containment  *containment.Controller
+	activeMu     sync.Mutex
+	active       map[uint64]activeWork
+	activeModels map[engine.ModelID]int
+	activeSeq    uint64
+	modelMu      sync.RWMutex
+	modelID      engine.ModelID
 }
 
 type activeWork struct {
@@ -172,14 +173,15 @@ func (h *Host) OpenSession(ctx context.Context, ref SessionRef) (*Session, error
 		return existing, nil
 	}
 	session := &Session{
-		host:        h,
-		ref:         ref,
-		context:     ctxstore.NewStore(),
-		memory:      memory.NewStore(h.now),
-		metrics:     measure.NewTracker(h.now, h.timebase),
-		control:     control.NewState(h.now),
-		containment: containment.NewController(h.now, h.config.ContainmentMaxEvents),
-		active:      make(map[uint64]activeWork),
+		host:         h,
+		ref:          ref,
+		context:      ctxstore.NewStore(),
+		memory:       memory.NewStore(h.now),
+		metrics:      measure.NewTracker(h.now, h.timebase),
+		control:      control.NewState(h.now),
+		containment:  containment.NewController(h.now, h.config.ContainmentMaxEvents),
+		active:       make(map[uint64]activeWork),
+		activeModels: make(map[engine.ModelID]int),
 	}
 	h.sessions[key] = session
 	return session, nil
@@ -204,7 +206,7 @@ func (s *Session) ensureOperational(ctx context.Context, op string) error {
 	return nil
 }
 
-func (s *Session) beginActive(ctx context.Context, cancelAdapter func(context.Context) error) (context.Context, func(), error) {
+func (s *Session) beginActive(ctx context.Context, modelID engine.ModelID, cancelAdapter func(context.Context) error) (context.Context, func(), error) {
 	activeCtx, cancel := context.WithCancel(ctx)
 	s.activeMu.Lock()
 	if state := s.containment.State(); state != containment.StateActive {
@@ -216,10 +218,20 @@ func (s *Session) beginActive(ctx context.Context, cancelAdapter func(context.Co
 	s.activeSeq++
 	id := s.activeSeq
 	s.active[id] = activeWork{cancel: cancel, cancelAdapter: cancelAdapter}
+	if modelID != "" {
+		s.activeModels[modelID]++
+	}
 	s.activeMu.Unlock()
 	finish := func() {
 		s.activeMu.Lock()
 		delete(s.active, id)
+		if modelID != "" {
+			if s.activeModels[modelID] <= 1 {
+				delete(s.activeModels, modelID)
+			} else {
+				s.activeModels[modelID]--
+			}
+		}
 		s.activeMu.Unlock()
 		cancel()
 	}
@@ -250,6 +262,27 @@ func (s *Session) boundModel() engine.ModelID {
 	s.modelMu.RLock()
 	defer s.modelMu.RUnlock()
 	return s.modelID
+}
+
+func (s *Session) usesModel(modelID engine.ModelID) bool {
+	if s.boundModel() == modelID {
+		return true
+	}
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	return s.activeModels[modelID] > 0
+}
+
+func (s *Session) checkModelBinding(op string, modelID engine.ModelID) error {
+	if modelID == "" {
+		return nil
+	}
+	if bound := s.boundModel(); bound != "" && bound != modelID {
+		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, op,
+			fmt.Sprintf("session is bound to model %q and cannot use model %q without explicit rebind", bound, modelID),
+			engine.WithDetail("bound_model_id", string(bound)), engine.WithDetail("requested_model_id", string(modelID)))
+	}
+	return nil
 }
 
 func (s *Session) cancelActive(ctx context.Context) error {
@@ -688,6 +721,7 @@ func (s *Session) Wipe(ctx context.Context) error {
 			return mapKVError("session_wipe", err)
 		}
 		s.metrics.Reset(s.ref.SessionID)
+		s.host.accountant.ResetSession(s.ref.SessionID, s.ref.Scope)
 		return nil
 	}(); err != nil {
 		return err

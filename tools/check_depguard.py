@@ -199,7 +199,7 @@ def main() -> int:
                 ),
                 (
                     "engine/zz_depguard_smoke_tmp.go",
-                    'package engine\n\nimport _ "github.com/LatentLink/quay/adapters/driven/engine/llamacpp"\n',
+                    'package engine\n\nimport _ "github.com/LatentLink/quay/adapters"\n',
                     True,
                     "depguard",
                 ),

@@ -143,6 +143,9 @@ func (h *Host) DeepHook(ctx context.Context, request engine.DeepHookRequest) (en
 	if err := session.ValidateKVHandle(ctx, request.Session.KVHandle); err != nil {
 		return engine.DeepHookResult{}, err
 	}
+	if err := session.checkModelBinding("deep_hook", entry.descriptor.ID); err != nil {
+		return engine.DeepHookResult{}, err
+	}
 	if !entry.descriptor.Profile.AllowsDeepHooks() {
 		return engine.DeepHookResult{}, engine.NewDeepHookUnavailableError("deep_hook",
 			fmt.Sprintf("profile %q does not expose deep hooks", entry.descriptor.Profile))
@@ -183,7 +186,7 @@ func (h *Host) DeepHook(ctx context.Context, request engine.DeepHookRequest) (en
 			"adapter does not implement deep hooks")
 	}
 	session.bindModelIfUnset(entry.descriptor.ID)
-	activeCtx, finishActive, err := session.beginActive(ctx, func(c context.Context) error {
+	activeCtx, finishActive, err := session.beginActive(ctx, entry.descriptor.ID, func(c context.Context) error {
 		return entry.adapter.Cancel(c, engine.CancelRequest{
 			RequestID:   engine.RequestID("deephook:" + string(request.Kind)),
 			ModelHandle: request.ModelHandle,

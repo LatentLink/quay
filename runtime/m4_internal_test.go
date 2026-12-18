@@ -18,7 +18,7 @@ func TestM4BeginActiveRejectsContainedSession(t *testing.T) {
 	if err := session.QuarantineSession(t.Context(), "operator quarantine", engine.Provenance{Source: "controller"}); err != nil {
 		t.Fatalf("QuarantineSession() = %v", err)
 	}
-	_, finish, err := session.beginActive(t.Context(), nil)
+	_, finish, err := session.beginActive(t.Context(), "", nil)
 	if !engine.HasCode(err, engine.CodeContained) {
 		t.Fatalf("beginActive(contained) = %v, want contained", err)
 	}

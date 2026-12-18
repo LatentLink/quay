@@ -106,6 +106,10 @@ Primary DICE layers for Quay: **`00` Compute & Scale Runtime**, **`03` State/Con
 | DoW use cases; hybrid workflow + decentralized final systems; use-case criteria; transition readiness | `§15`/`§16`; `Q34`/`Q55` | DICE alignment/options; open questions; roadmap M6 scenario validation | Covered as context; Quay not mission application/use-case owner. |
 | TA1 coordination/consensus/capability-state fusion; TA2 controller/UQ algorithms; TA3 simulation/metrics/ground truth; policy/authority; P2P/PASO transport; Linkport contract/conformance | `§07`–`§16`; stack boundaries | Overview/consensus doc; Linkport mapping; PASO docs; ROADMAP/TASKS boundaries | External/Boundary; Quay does not implement these or collapse them into runtime/contract. |
 
+## 2.9 M5 implementation evidence notes
+
+M5 implements the runtime-side mechanics for these traced requirements without changing ownership boundaries: host-local scheduler/admission/backpressure (`RT-14`), resource accounting/capacity/overload diagnostics (`RT-15`/`RT-44`/`RT-45`), weights-only sharing with isolated sessions/caches and policy-gated recovery blast radius/per-agent accounting (`RT-16`/`RT-42`), explicit model/fallback/degraded selection and reproducibility bundles (`RT-17`/`RT-18`/`RT-45`), and reference llama.cpp/closed-provider adapters (`ENG-01`–`ENG-14`/`IF-09`). DICE notional scale metrics, coordination/control algorithms, TA3 ground truth, policy/authority, and PASO routing remain external; no operational-certification claim is made (`LP-CON-004`).
+
 ## 3. Completeness assessment and changes made
 
 The prior Quay spec covered the main DICE properties, stack placement, heterogeneous/open/closed access, sessions/context/memory, control hooks, containment, and Linkport gaps, but re-reading the DICE source exposed gaps that are now closed or explicitly tracked:

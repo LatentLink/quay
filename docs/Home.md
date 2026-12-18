@@ -28,8 +28,8 @@ Canonical roadmap and active task queue: [ROADMAP.md](../ROADMAP.md) and [TASKS.
 
 ## Status labels
 
-- **Current** — exists in Linkport today or Quay M1–M4 (`engine/`, `runtime/` + session/context/memory/KV/measurement/diagnostics/representation/control/containment/telemetry/security subpackages, mock adapter, testkit, Linkport binding, composition constructors, typed deep hooks, control/telemetry/containment/trust boundaries).
-- **Proposed** — defined in Quay’s requirements/architecture, not implemented yet (M5–M6).
+- **Current** — exists in Linkport today or Quay M1–M5 (`engine/`, `runtime/` + session/context/memory/KV/measurement/diagnostics/representation/control/containment/telemetry/security/scheduler/resources/recovery/repro/loadharness subpackages, mock + llama.cpp + closedprovider adapters, testkit, Linkport binding, composition constructors, typed deep hooks, control/telemetry/containment/trust boundaries, scheduling/resources/recovery/reproducibility diagnostics).
+- **Proposed** — defined in Quay’s requirements/architecture, not implemented yet (M6 conformance/scenario hardening).
 - **Gap** — no implementation or contract surface yet; needs a decision or new work.
 - **External** — intentionally outside Linkport and Quay: PASO P2P/overlay, coordination/control algorithms, policy/authority, simulation/TA3, etc.
 

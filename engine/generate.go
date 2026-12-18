@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"time"
 )
 
 // InputPart is one modality-specific piece of model input.
@@ -335,6 +336,10 @@ type GenerateRequest struct {
 	Config      GenerationConfig
 	Cache       CacheRequest
 	Provenance  Provenance
+	// Priority and Deadline are runtime-local admission hints; higher Priority
+	// values are served first. They do not imply mission/authority policy.
+	Priority int
+	Deadline time.Time
 }
 
 // Validate checks a generation request.

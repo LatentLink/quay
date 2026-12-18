@@ -13,6 +13,7 @@ Quay runtime/engine boundaries, composition with Linkport, state/coordination bo
 - [Ports and Adapters Architecture](ports-and-adapters.md) — Quay’s hexagon, package layout, dependency rules, driving/driven adapters, conformance/testkit separation, enforcement
 - [ADR-0001: Ports and Adapters Architecture](decisions/ADR-0001-ports-and-adapters.md) — decision record for package layout and dependency rules
 - [ADR-0002: Engine/Runtime Go Boundary and Contract Conventions](decisions/ADR-0002-engine-runtime-boundary.md) — exact Go driven port, runtime facade signatures, lifecycle/concurrency/error conventions
+- [ADR-0003: Reference Engine Adapter Constraints](decisions/ADR-0003-engine-adapter-constraints.md) — llama.cpp/closed provider reference boundaries, egress/minimal-env/cache isolation and test constraints
 - [Overview and composition](overview.md) — terms/boundaries, DICE local-adaptor vs Linkport plugs, composition/deployment shape, ownership matrix, deployment defaults
 - [Engine and Runtime Interfaces](engine-and-runtime-interfaces.md) — Linkport southbound binding, Quay-owned engine adapter contract, deep hooks, control/guarantee, telemetry, simulation/authority boundaries, conformance
 - [Consensus and state boundaries](consensus-and-state-boundaries.md) — consensus ownership, capability-state discovery, no authoritative global team-view memory

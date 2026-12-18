@@ -180,7 +180,7 @@ func (h *Host) GuaranteeMetadata(modelID engine.ModelID) (GuaranteeMetadata, err
 			"quarantine blocks new operational work and egress; it is not a route/trust policy decision",
 			"capability availability is declared in the descriptor and must be probed per handle for effective availability; GuaranteeMetadata publishes declared metadata only",
 			"latency/throughput/resource envelopes are declared metadata only; runtime does not measure or guarantee latency",
-			"blast radius reports currently affected local sessions only; cross-session recovery blast radius is not computed",
+			"recovery blast radius is computed from currently bound/in-flight local sessions; cross-process/host recovery and route policy remain external",
 			"external trust signals are host-scoped evidence only; trust/attestation/revocation policy and route exclusion remain external",
 		},
 		ResourceEnvelope: slices.Clone(descriptor.ResourceEnvelope),

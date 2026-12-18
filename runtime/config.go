@@ -2,12 +2,15 @@ package runtime
 
 import (
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/LatentLink/quay/engine"
 	"github.com/LatentLink/quay/runtime/containment"
 	"github.com/LatentLink/quay/runtime/kv"
 	"github.com/LatentLink/quay/runtime/measure"
+	"github.com/LatentLink/quay/runtime/recovery"
+	"github.com/LatentLink/quay/runtime/resources"
 	"github.com/LatentLink/quay/runtime/telemetry"
 )
 
@@ -25,6 +28,15 @@ type Config struct {
 	KVCheckpointRetention int
 	TelemetryRetention    int
 	ContainmentMaxEvents  int
+
+	// Admission/scheduling policy (host-local; configurable, not DICE
+	// notional thresholds).
+	MaxConcurrentRequests   int
+	MaxQueuedRequests       int
+	PerSessionMaxConcurrent int
+	PerSessionMaxQueued     int
+	FallbackModels          map[engine.ModelID]engine.ModelID
+	Recovery                RecoveryPolicy
 }
 
 // DefaultConfig returns safe embedded defaults with no implicit egress or
@@ -40,6 +52,8 @@ func DefaultConfig() Config {
 		KVCheckpointRetention: kv.DefaultRetention,
 		TelemetryRetention:    telemetry.DefaultRetention,
 		ContainmentMaxEvents:  containment.DefaultMaxEvents,
+		MaxQueuedRequests:     DefaultMaxQueuedRequests,
+		Recovery:              recovery.DefaultPolicy(),
 	}
 }
 
@@ -71,6 +85,15 @@ func normalizeConfig(c Config) Config {
 	}
 	if c.ContainmentMaxEvents == 0 {
 		c.ContainmentMaxEvents = defaults.ContainmentMaxEvents
+	}
+	if c.MaxConcurrentRequests == 0 {
+		c.MaxConcurrentRequests = c.ParallelSlots
+	}
+	if c.Recovery.BlastRadius == "" {
+		c.Recovery.BlastRadius = recovery.BlastRadiusSession
+	}
+	if c.FallbackModels != nil {
+		c.FallbackModels = maps.Clone(c.FallbackModels)
 	}
 	return c
 }
@@ -112,6 +135,51 @@ func (c Config) Validate() error {
 	if c.ContainmentMaxEvents < 0 {
 		return invalid("config.validate", "containment_max_events", "must be non-negative")
 	}
+	if c.MaxConcurrentRequests <= 0 {
+		return invalid("config.validate", "max_concurrent_requests", "must be positive")
+	}
+	if c.MaxQueuedRequests < 0 {
+		return invalid("config.validate", "max_queued_requests", "must be non-negative")
+	}
+	if c.PerSessionMaxConcurrent < 0 {
+		return invalid("config.validate", "per_session_max_concurrent", "must be non-negative")
+	}
+	if c.PerSessionMaxQueued < 0 {
+		return invalid("config.validate", "per_session_max_queued", "must be non-negative")
+	}
+	if err := c.Recovery.Validate(); err != nil {
+		return invalid("config.validate", "recovery", err.Error())
+	}
+	if err := validateFallbackModels(c.FallbackModels); err != nil {
+		return invalid("config.validate", "fallback_models", err.Error())
+	}
+	return nil
+}
+
+func validateFallbackModels(fallbacks map[engine.ModelID]engine.ModelID) error {
+	for from, to := range fallbacks {
+		if from == "" || to == "" {
+			return fmt.Errorf("fallback model ids must not be empty")
+		}
+		if from == to {
+			return fmt.Errorf("model %q cannot fall back to itself", from)
+		}
+	}
+	for from := range fallbacks {
+		seen := map[engine.ModelID]bool{from: true}
+		current := from
+		for {
+			next, ok := fallbacks[current]
+			if !ok {
+				break
+			}
+			if seen[next] {
+				return fmt.Errorf("fallback cycle includes model %q", next)
+			}
+			seen[next] = true
+			current = next
+		}
+	}
 	return nil
 }
 
@@ -131,6 +199,12 @@ type EffectiveConfig struct {
 	KVCheckpointRetention   int
 	TelemetryRetention      int
 	ContainmentMaxEvents    int
+	MaxConcurrentRequests   int
+	MaxQueuedRequests       int
+	PerSessionMaxConcurrent int
+	PerSessionMaxQueued     int
+	FallbackModels          map[engine.ModelID]engine.ModelID
+	Recovery                RecoveryPolicy
 	FixedModels             bool
 	HiddenLearning          bool
 	EgressAllowed           bool
@@ -143,13 +217,9 @@ func (c Config) Effective() (EffectiveConfig, error) {
 	if err := normalized.Validate(); err != nil {
 		return EffectiveConfig{}, err
 	}
-	total := 0
-	if normalized.ContextWindowPerSlot > 0 {
-		maxInt := int(^uint(0) >> 1)
-		if normalized.ParallelSlots > maxInt/normalized.ContextWindowPerSlot {
-			return EffectiveConfig{}, invalid("config.validate", "parallel_slots * context_window_per_slot", "overflows int")
-		}
-		total = normalized.ParallelSlots * normalized.ContextWindowPerSlot
+	total, err := resources.EffectiveContextTokens(normalized.ParallelSlots, normalized.ContextWindowPerSlot)
+	if err != nil {
+		return EffectiveConfig{}, invalid("config.validate", "parallel_slots * context_window_per_slot", err.Error())
 	}
 	persistence := "memory"
 	if normalized.KVCheckpointDir != "" {
@@ -168,6 +238,12 @@ func (c Config) Effective() (EffectiveConfig, error) {
 		KVCheckpointRetention:   normalized.KVCheckpointRetention,
 		TelemetryRetention:      normalized.TelemetryRetention,
 		ContainmentMaxEvents:    normalized.ContainmentMaxEvents,
+		MaxConcurrentRequests:   normalized.MaxConcurrentRequests,
+		MaxQueuedRequests:       normalized.MaxQueuedRequests,
+		PerSessionMaxConcurrent: normalized.PerSessionMaxConcurrent,
+		PerSessionMaxQueued:     normalized.PerSessionMaxQueued,
+		FallbackModels:          maps.Clone(normalized.FallbackModels),
+		Recovery:                normalized.Recovery,
 		FixedModels:             true,
 		HiddenLearning:          false,
 		EgressAllowed:           false,

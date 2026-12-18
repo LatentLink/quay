@@ -329,6 +329,10 @@ No new requirement IDs are proposed from this exploration; the useful patterns m
 
 These are candidates for the next ADR/design pass and are not yet resolved in the roadmap.
 
+## 6a. M5 implementation decisions recorded in ADR-0003
+
+The reference llama.cpp adapter uses the subprocess/loopback-HTTP boundary (no fork) with loopback-only transport, `Proxy: nil`, `DisableKeepAlives`, `--offline`/`--no-webui`, minimal allowlisted environment, discarded stdout/stderr, no default `-ngl`/`-t`, explicit-only context/batch/parallel options, disabled-by-default caches with session-keyed `(SessionID, MemoryScope)` opt-in, server/bridge chat-template path (no silent Go render), and an optional configured deep-hook bridge; grammar request-body/Go fallback and randomized multimodal markers remain documented extensions. The closed/shallow provider adapter uses an injected provider-neutral client, honest deep refusal, version/deprecation metadata, and no hidden egress/credentials. See [ADR-0003](../architecture/decisions/ADR-0003-engine-adapter-constraints.md).
+
 ## 7. Ollama source reading list
 
 Inspected at `f15458bf6` (`v0.40.24-rc2`):

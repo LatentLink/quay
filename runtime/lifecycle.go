@@ -230,6 +230,10 @@ func (h *Host) Health(ctx context.Context, handle engine.ModelHandle) (engine.He
 
 // Resources returns current engine resource usage.
 func (h *Host) Resources(ctx context.Context, handle engine.ModelHandle) (engine.ResourceReport, error) {
+	return h.resourcesReport(ctx, handle, true)
+}
+
+func (h *Host) resourcesReport(ctx context.Context, handle engine.ModelHandle, emit bool) (engine.ResourceReport, error) {
 	if err := engine.ContextError(ctx, "resources"); err != nil {
 		return engine.ResourceReport{}, err
 	}
@@ -246,14 +250,16 @@ func (h *Host) Resources(ctx context.Context, handle engine.ModelHandle) (engine
 	if err := report.Validate(); err != nil {
 		return engine.ResourceReport{}, malformed("resources", "invalid resource report", err)
 	}
-	h.emit(TelemetryEvent{
-		EventType: "runtime_resource", Severity: "info", Visibility: TelemetryVisibilityAgent,
-		Payload: map[string]any{
-			"usage_count": len(report.Usage), "device_count": len(report.Devices),
-			"degraded": report.Degraded, "reason": report.Reason,
-			"observed_at": report.ObservedAt.UTC().Format(time.RFC3339),
-		},
-	})
+	if emit {
+		h.emit(TelemetryEvent{
+			EventType: "runtime_resource", Severity: "info", Visibility: TelemetryVisibilityAgent,
+			Payload: map[string]any{
+				"usage_count": len(report.Usage), "device_count": len(report.Devices),
+				"degraded": report.Degraded, "reason": report.Reason,
+				"observed_at": report.ObservedAt.UTC().Format(time.RFC3339),
+			},
+		})
+	}
 	return report, nil
 }
 

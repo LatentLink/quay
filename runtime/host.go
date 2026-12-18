@@ -13,6 +13,8 @@ import (
 	"github.com/LatentLink/quay/engine"
 	"github.com/LatentLink/quay/runtime/kv"
 	"github.com/LatentLink/quay/runtime/measure"
+	"github.com/LatentLink/quay/runtime/resources"
+	"github.com/LatentLink/quay/runtime/scheduler"
 	"github.com/LatentLink/quay/runtime/security"
 	"github.com/LatentLink/quay/runtime/telemetry"
 )
@@ -58,6 +60,8 @@ type Host struct {
 	handles          map[engine.ModelHandle]engine.ModelID
 	sessionsMu       sync.Mutex
 	sessions         map[sessionKey]*Session
+	scheduler        *scheduler.Scheduler
+	accountant       *resources.Accountant
 }
 
 // NewHost constructs a runtime host with explicit options.
@@ -95,6 +99,17 @@ func NewHost(opts ...Option) (*Host, error) {
 	h.redactor = h.secrets.Redactor()
 	h.telemetry = telemetry.NewHub(now, h.timebase.ID, h.config.TelemetryRetention, h.redactor)
 	h.trust = security.NewTrustBoundary(security.TrustEvidence{})
+	sched, err := scheduler.New(scheduler.Config{
+		MaxConcurrent:           effective.MaxConcurrentRequests,
+		MaxQueued:               effective.MaxQueuedRequests,
+		PerSessionMaxConcurrent: effective.PerSessionMaxConcurrent,
+		PerSessionMaxQueued:     effective.PerSessionMaxQueued,
+	}, now)
+	if err != nil {
+		return nil, err
+	}
+	h.scheduler = sched
+	h.accountant = resources.NewAccountant()
 	return h, nil
 }
 
@@ -201,6 +216,9 @@ func (h *Host) EffectiveConfig() EffectiveConfig {
 func (h *Host) Shutdown(ctx context.Context) error {
 	if err := engine.ContextError(ctx, "shutdown"); err != nil {
 		return err
+	}
+	if h.scheduler != nil {
+		_ = h.scheduler.Close()
 	}
 	h.lifecycleMu.Lock()
 	defer h.lifecycleMu.Unlock()
