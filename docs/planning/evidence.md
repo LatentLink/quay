@@ -200,6 +200,13 @@ See [2026-12-18-h5-validation.md](audits/2026-12-18-h5-validation.md) for the H5
 - Audit traceability §7 non-DICE row removed; human-interface closure disposition updated; H4 acceptance/open-question/evidence wording aligned.
 - Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (42 Markdown files + 7 checker tests).
 
+
+## 2026-12-18 — External component/repository map documented
+
+- Added [external-component-map.md](external-component-map.md): per-component DICE stack placement, integration/use points, standalone/reusable repo and package recommendations (`muster`, `helm`, `sandtable`, `mandate`, `vouch`, `beacon`, `bridge`, `drydock`, `governor`, `keyring`, `keel`, `bollard`, plus optional `curtain`/`chart`/`conduit`/`sounding`), concerns, battlefield role, and standalone/prosumer reuse notes.
+- Linked from [external-deployment-gaps.md](external-deployment-gaps.md) and [planning Home](Home.md); no Quay/Linkport core boundary changes.
+- Verification: `GOTOOLCHAIN=go1.27.5 task docs:links` passed (43 Markdown files + 7 checker tests).
+
 ## Related notes
 
 - [Current status](current-status.md)
