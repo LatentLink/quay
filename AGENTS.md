@@ -4,7 +4,7 @@
 
 Quay is a DICE-aligned local inference runtime and engine wrapper for Linkport adaptors. It is a separate repository/product: Linkport remains the contract and conformance harness, and Quay implements runtime/engine concerns behind Linkport’s southbound provider ports.
 
-The current engineering requirements draft is in [`docs/dice-inference-runtime-and-engine.md`](docs/dice-inference-runtime-and-engine.md). The composition/deployment pattern and open/deep scenario validation (including P2P/overlay expectations and current-vs-proposed status) are in [`docs/composition-pattern-and-scenario-validation.md`](docs/composition-pattern-and-scenario-validation.md). The P2P overlay topology requirements and DICE stack (`00`–`09`) responsibility mapping are in [`docs/p2p-overlay-topology-and-dice-mapping.md`](docs/p2p-overlay-topology-and-dice-mapping.md). Architecture and implementation planning are intentionally pending.
+The current engineering requirements draft is in [`docs/dice-inference-runtime-and-engine.md`](docs/dice-inference-runtime-and-engine.md). The composition/deployment pattern and open/deep scenario validation (including P2P/overlay expectations and current-vs-proposed status) are in [`docs/composition-pattern-and-scenario-validation.md`](docs/composition-pattern-and-scenario-validation.md). The PASO (Partition-Aware Sparse Operation) P2P/overlay topology requirements and DICE stack (`00`–`09`) responsibility mapping are in [`docs/p2p-overlay-topology-and-dice-mapping.md`](docs/p2p-overlay-topology-and-dice-mapping.md). Architecture and implementation planning are intentionally pending.
 
 ## Tooling baseline
 
