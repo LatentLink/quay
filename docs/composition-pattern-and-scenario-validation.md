@@ -260,6 +260,8 @@ Direct local-only forwarding cannot connect two disconnected local networks with
 | Master node / central coordinator | **Rejected by DICE no-central-planner constraint** | Do not build; optional liaison/coordinator role only via external coordination algorithm, locally scoped/auditable |
 | Direct P2P service-port calls | **Not supported** | Future explicit service-frame route only if concretely required |
 
+See [`p2p-overlay-topology-and-dice-mapping.md`](p2p-overlay-topology-and-dice-mapping.md) for the full overlay functionality requirements (`P2P-01`–`P2P-20`), DICE traceability, and responsibility mapping to DICE stack layers `00`–`09`.
+
 ## 9. Open architecture decisions
 
 1. Define the overlay’s addressing/routing model and how `peer://<id>` resolves across partitions without a global registry.
