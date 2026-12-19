@@ -3,12 +3,15 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"io"
+	goruntime "runtime"
 	"testing"
 	"time"
 
 	"github.com/LatentLink/quay/adapters/driven/engine/mock"
 	"github.com/LatentLink/quay/engine"
 	"github.com/LatentLink/quay/runtime"
+	"github.com/LatentLink/quay/runtime/security"
 )
 
 func TestAbandonedStreamCancelReleasesAdmissionSlot(t *testing.T) {
@@ -174,5 +177,122 @@ func TestTelemetryStatsReadOnlySnapshot(t *testing.T) {
 	}
 	if stats.Evicted != host.Telemetry().Evicted() {
 		t.Fatalf("stats evicted = %d, hub evicted = %d", stats.Evicted, host.Telemetry().Evicted())
+	}
+}
+
+type trackingStream struct {
+	closed bool
+}
+
+func (s *trackingStream) Next() (engine.StreamFrame, error) { return engine.StreamFrame{}, io.EOF }
+func (s *trackingStream) Close() error {
+	s.closed = true
+	return nil
+}
+
+func TestAbandonedStreamClosesInnerAndFinalizerReleasesSlot(t *testing.T) {
+	cfg := testConfig()
+	cfg.MaxConcurrentRequests = 1
+	cfg.MaxQueuedRequests = 0
+	tracked := &trackingStream{}
+	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedClock), mock.WithEnvironment("test-env"))
+	adapter := &streamTrackingAdapter{Engine: base, stream: tracked}
+	host, err := runtime.NewHost(runtime.WithConfig(cfg), runtime.WithClock(fixedClock))
+	if err != nil {
+		t.Fatalf("NewHost() = %v", err)
+	}
+	if err := host.RegisterModel(t.Context(), adapter, base.Descriptor()); err != nil {
+		t.Fatalf("RegisterModel() = %v", err)
+	}
+	loaded, err := host.LoadModel(t.Context(), base.Descriptor().ID)
+	if err != nil {
+		t.Fatalf("LoadModel() = %v", err)
+	}
+	if err := host.WarmUpModel(t.Context(), loaded.Handle); err != nil {
+		t.Fatalf("WarmUpModel() = %v", err)
+	}
+	req := makeRequest(loaded.Handle, "watchdog-stream")
+	streamCtx, cancel := context.WithCancel(t.Context())
+	stream, err := host.Stream(streamCtx, req)
+	if err != nil {
+		t.Fatalf("Stream() = %v", err)
+	}
+	cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for host.CapacityReport().ActiveRequests != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !tracked.closed {
+		t.Fatal("abandoned canceled stream did not close inner engine stream")
+	}
+	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("Next() after watchdog finish = %v, want EOF", err)
+	}
+
+	// Finalizer backstop releases a stream abandoned with a never-canceled context.
+	finalizerReq := makeRequest(loaded.Handle, "finalizer-stream")
+	func() {
+		stream2, err := host.Stream(context.Background(), finalizerReq)
+		if err != nil {
+			t.Fatalf("Stream(finalizer) = %v", err)
+		}
+		_ = stream2
+	}()
+	deadline = time.Now().Add(3 * time.Second)
+	for host.CapacityReport().ActiveRequests != 0 && time.Now().Before(deadline) {
+		goruntime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if active := host.CapacityReport().ActiveRequests; active != 0 {
+		t.Fatalf("finalizer did not release abandoned stream slot: active=%d", active)
+	}
+}
+
+type streamTrackingAdapter struct {
+	*mock.Engine
+	stream *trackingStream
+}
+
+func (a *streamTrackingAdapter) Stream(ctx context.Context, request engine.GenerateRequest) (engine.Stream, error) {
+	if _, err := a.Engine.Stream(ctx, request); err != nil {
+		return nil, err
+	}
+	return a.stream, nil
+}
+
+func TestExpiredTrustDoesNotDowngradeRevocation(t *testing.T) {
+	now := fixedTime
+	host, _ := newMutableClockHost(t, &now, nil)
+	if err := host.ApplyTrustSignal(runtime.TrustSignal{
+		Kind: runtime.TrustSignalRevocation, Ref: "revocation://1",
+		ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("ApplyTrustSignal(revocation) = %v", err)
+	}
+	now = now.Add(2 * time.Hour)
+	evidence, applied := host.TrustEvidence()
+	if !applied || evidence.CredentialStatus != "revoked" {
+		t.Fatalf("expired revocation downgraded: %+v applied=%t", evidence, applied)
+	}
+}
+
+func TestStaleIdentityDoesNotExtendTrustExpiry(t *testing.T) {
+	boundary := security.NewTrustBoundary(security.TrustEvidence{})
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	if _, err := boundary.ApplyExternalSignalAt(security.TrustSignal{
+		Kind: security.TrustSignalQuarantine, Value: "true", Ref: "quarantine://1",
+		ObservedAt: now, ExpiresAt: now.Add(time.Hour),
+	}, now, 5*time.Minute); err != nil {
+		t.Fatalf("quarantine = %v", err)
+	}
+	if _, err := boundary.ApplyExternalSignalAt(security.TrustSignal{
+		Kind: security.TrustSignalIdentity, Value: "identity://2",
+		ObservedAt: now.Add(-time.Hour), ExpiresAt: now.Add(100 * time.Hour),
+	}, now, 5*time.Minute); err != nil {
+		t.Fatalf("identity = %v", err)
+	}
+	evidence, _ := boundary.Evidence()
+	if !evidence.ExpiresAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("ExpiresAt extended by stale identity signal: %s", evidence.ExpiresAt)
 	}
 }

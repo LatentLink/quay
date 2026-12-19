@@ -122,6 +122,9 @@ func (h *Host) applyTrustExpiry(evidence TrustEvidence, applied bool) TrustEvide
 	if !applied || evidence.ExpiresAt.IsZero() || h.now().UTC().Before(evidence.ExpiresAt) {
 		return evidence
 	}
+	if evidence.CredentialStatus == "revoked" {
+		return evidence
+	}
 	evidence.CredentialStatus = "expired"
 	if evidence.RevocationRef == nil {
 		evidence.RevocationRef = new("trust://expired")

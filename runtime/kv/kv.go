@@ -384,8 +384,39 @@ func (s *Store) writeQuarantineMarkerLocked(sessionID engine.SessionID) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("kv: create session checkpoint directory: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, quarantineMarker), []byte(sessionID), 0o600); err != nil {
-		return fmt.Errorf("kv: write quarantine marker: %w", err)
+	return atomicWriteFile(dir, quarantineMarker, []byte(sessionID))
+}
+
+func atomicWriteFile(dir, name string, data []byte) error {
+	temp, err := os.CreateTemp(dir, ".kv-*.tmp")
+	if err != nil {
+		return fmt.Errorf("kv: create temp file: %w", err)
+	}
+	tempName := temp.Name()
+	cleanup := func() {
+		_ = temp.Close()
+		_ = os.Remove(tempName)
+	}
+	if _, err := temp.Write(data); err != nil {
+		cleanup()
+		return fmt.Errorf("kv: write temp file: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("kv: sync temp file: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(tempName)
+		return fmt.Errorf("kv: close temp file: %w", err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.Rename(tempName, path); err != nil {
+		_ = os.Remove(tempName)
+		return fmt.Errorf("kv: rename %s: %w", name, err)
+	}
+	if dirFile, err := os.Open(dir); err == nil {
+		_ = dirFile.Sync()
+		_ = dirFile.Close()
 	}
 	return nil
 }
@@ -426,6 +457,11 @@ func (s *Store) Release(sessionID engine.SessionID) error {
 // Wipe deletes all handles and checkpoints for a session and clears quarantine.
 func (s *Store) Wipe(sessionID engine.SessionID) error {
 	defer s.lockSession(sessionID)()
+	if s.dir != "" {
+		if err := os.RemoveAll(s.sessionDir(sessionID)); err != nil {
+			return fmt.Errorf("kv: wipe session checkpoint directory: %w", err)
+		}
+	}
 	s.mu.Lock()
 	delete(s.handles, sessionID)
 	delete(s.nextHandle, sessionID)
@@ -433,12 +469,6 @@ func (s *Store) Wipe(sessionID engine.SessionID) error {
 	delete(s.nextCheckpoint, sessionID)
 	delete(s.quarantined, sessionID)
 	s.mu.Unlock()
-	if s.dir == "" {
-		return nil
-	}
-	if err := os.RemoveAll(s.sessionDir(sessionID)); err != nil {
-		return fmt.Errorf("kv: wipe session checkpoint directory: %w", err)
-	}
 	return nil
 }
 
@@ -537,35 +567,8 @@ func (s *Store) writeFile(sessionID engine.SessionID, checkpoint Checkpoint) err
 	if err != nil {
 		return fmt.Errorf("kv: encode checkpoint: %w", err)
 	}
-	path := filepath.Join(dir, checkpoint.ID+".json")
-	temp, err := os.CreateTemp(dir, ".checkpoint-*.tmp")
-	if err != nil {
-		return fmt.Errorf("kv: create checkpoint temp: %w", err)
-	}
-	tempName := temp.Name()
-	cleanup := func() {
-		_ = temp.Close()
-		_ = os.Remove(tempName)
-	}
-	if _, err := temp.Write(encoded); err != nil {
-		cleanup()
-		return fmt.Errorf("kv: write checkpoint temp: %w", err)
-	}
-	if err := temp.Sync(); err != nil {
-		cleanup()
-		return fmt.Errorf("kv: sync checkpoint temp: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		_ = os.Remove(tempName)
-		return fmt.Errorf("kv: close checkpoint temp: %w", err)
-	}
-	if err := os.Rename(tempName, path); err != nil {
-		_ = os.Remove(tempName)
-		return fmt.Errorf("kv: rename checkpoint: %w", err)
-	}
-	if dirFile, err := os.Open(dir); err == nil {
-		_ = dirFile.Sync()
-		_ = dirFile.Close()
+	if err := atomicWriteFile(dir, checkpoint.ID+".json", encoded); err != nil {
+		return fmt.Errorf("kv: write checkpoint: %w", err)
 	}
 	return nil
 }

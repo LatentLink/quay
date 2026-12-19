@@ -295,6 +295,9 @@ func (h *Hub) Clear() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.evicted += uint64(len(h.events))
+	if h.unprotected < len(h.events) {
+		h.protectedEvicted += uint64(len(h.events) - h.unprotected) //nolint:gosec // non-negative retained count delta
+	}
 	h.events = nil
 	h.head = 0
 	h.unprotected = 0

@@ -542,26 +542,37 @@ type measuredStream struct {
 }
 
 type streamCore struct {
-	inner        engine.Stream
-	session      *Session
-	turnID       engine.TurnID
-	redaction    []string
-	requestID    engine.RequestID
-	finishActive func()
-	host         *Host
-	scope        string
-	startedAt    time.Time
-	release      func()
-	ctx          context.Context
-	handle       engine.ModelHandle
-	modelID      engine.ModelID
-	ref          SessionRef
-	mu           sync.Mutex
-	finished     bool
-	done         chan struct{}
+	inner          engine.Stream
+	session        *Session
+	turnID         engine.TurnID
+	redaction      []string
+	requestID      engine.RequestID
+	finishActive   func()
+	host           *Host
+	scope          string
+	startedAt      time.Time
+	release        func()
+	ctx            context.Context
+	handle         engine.ModelHandle
+	modelID        engine.ModelID
+	ref            SessionRef
+	mu             sync.Mutex
+	finished       bool
+	done           chan struct{}
+	innerCloseOnce sync.Once
 }
 
-func (s *streamCore) finish(outcome measure.Outcome, err error, _ bool, stats *engine.GenerationStats) {
+func (s *streamCore) closeInner() error {
+	var err error
+	s.innerCloseOnce.Do(func() {
+		if s.inner != nil {
+			err = s.inner.Close()
+		}
+	})
+	return err
+}
+
+func (s *streamCore) finish(outcome measure.Outcome, err error, terminal bool, stats *engine.GenerationStats) {
 	s.mu.Lock()
 	if s.finished {
 		s.mu.Unlock()
@@ -572,6 +583,9 @@ func (s *streamCore) finish(outcome measure.Outcome, err error, _ bool, stats *e
 		close(s.done)
 	}
 	s.mu.Unlock()
+	if !terminal {
+		_ = s.closeInner()
+	}
 	code := ""
 	if err != nil {
 		code = errorCode(err)
@@ -632,6 +646,12 @@ func (s *streamCore) finish(outcome measure.Outcome, err error, _ bool, stats *e
 }
 
 func (s *streamCore) Next() (engine.StreamFrame, error) {
+	s.mu.Lock()
+	finished := s.finished
+	s.mu.Unlock()
+	if finished {
+		return engine.StreamFrame{}, io.EOF
+	}
 	frame, err := s.inner.Next()
 	if err != nil {
 		if structured, ok := engine.AsError(err); ok {
@@ -666,7 +686,7 @@ func (s *streamCore) Next() (engine.StreamFrame, error) {
 }
 
 func (s *streamCore) Close() error {
-	err := s.inner.Close()
+	err := s.closeInner()
 	if structured, ok := engine.AsError(err); ok {
 		err = s.session.host.redactEngineError(structured)
 	}

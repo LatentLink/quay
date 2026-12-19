@@ -393,11 +393,16 @@ func (t *TrustBoundary) ApplyExternalSignalAt(signal TrustSignal, now time.Time,
 	default:
 		return false, fmt.Errorf("security: unknown trust signal kind %q", signal.Kind)
 	}
-	if !observed.Before(next.UpdatedAt) {
+	newest := !observed.Before(next.UpdatedAt)
+	if newest {
 		next.UpdatedAt = observed
 	}
-	if !signal.ExpiresAt.IsZero() {
-		next.ExpiresAt = signal.ExpiresAt.UTC()
+	if newest && (signal.Kind == TrustSignalQuarantine || signal.Kind == TrustSignalCredentialStatus || signal.Kind == TrustSignalRevocation) {
+		if signal.ExpiresAt.IsZero() {
+			next.ExpiresAt = time.Time{}
+		} else {
+			next.ExpiresAt = signal.ExpiresAt.UTC()
+		}
 	}
 	t.evidence = next
 	if t.lastObserved == nil {

@@ -382,9 +382,8 @@ func (s *Store) Entries() []Entry {
 // Assemble assembles the current entries under budget.
 func (s *Store) Assemble(budget Budget, now time.Time) (Assembly, error) {
 	s.mu.Lock()
-	entries := slices.Clone(s.entries)
-	s.mu.Unlock()
-	return Assemble(entries, budget, now)
+	defer s.mu.Unlock()
+	return Assemble(s.entries, budget, now)
 }
 
 // Compact replaces the stored entries with the kept agent-visible entries from
