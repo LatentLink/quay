@@ -9,6 +9,30 @@
      policy: Do not mark a task complete without its Acceptance and Verification evidence.
      policy: Do not hard-code DICE notional metrics/thresholds, leak evaluator ground truth, claim operational certification, or add live-model/network requirements to core tests. -->
 
+## P1 — audit follow-up (non-PASO)
+
+### `q-engine-http-api-key-auth`
+
+- **ID:** `q-engine-http-api-key-auth`
+- **Tags:** quay, audit-followup, engine, security, llamacpp
+- **Milestone:** Post-audit follow-up (non-PASO)
+- **Details:** Add optional API-key authentication to `llamacpp.HTTPConfig`/`HTTPProtocol` (header injection from explicit secret/callback without logging; fail closed on empty/invalid key; never log key; keep loopback-only/no-proxy behavior) and negative/positive tests so Convoy `engine.api_key_ref` can be enforced rather than only refused. Also evaluate/implement listener ownership checks where feasible; no live-server requirement in core tests.
+- **Files:** adapters/driven/engine/llamacpp/, docs/
+- **Acceptance:** HTTP API-key auth header sent only when explicitly configured; missing/invalid config fails closed; no secret leakage; tests and docs updated; evidence recorded.
+- **Verification:** task check, task test:race, task cover, task vuln; evidence recorded.
+- **Blocked by:** —
+
+### `q-p1-perf-fuzz-hardening`
+
+- **ID:** `q-p1-perf-fuzz-hardening`
+- **Tags:** quay, audit-followup, performance, fuzz, modern-go
+- **Milestone:** Post-audit P1 hardening (non-PASO)
+- **Details:** Close audit P1 performance/modern-Go gaps: fuzz tests for KV load/context/redaction/request decode; benchmarks/alloc smoke commands; replace remaining `errors.As` type assertions with modern Go equivalents where applicable; consider bounded goroutine-leak/pprof smoke; document mutable `Host.Telemetry()` compatibility and read-only stats path; no behavior regressions or DICE thresholds.
+- **Files:** runtime/, adapters/, Taskfile.yml, docs/
+- **Acceptance:** Fuzz/benchmark/modern-Go items have tests or explicit non-claim; no races; evidence recorded.
+- **Verification:** task check, task test:race, task cover, task vuln; evidence recorded.
+- **Blocked by:** —
+
 ## Queue
 
 No active tasks — M0–M6 baseline and post-M6 H0–H5 remediation are complete in [ROADMAP.md](ROADMAP.md) and [ROADMAP-POST-M6.md](ROADMAP-POST-M6.md). Verification evidence is in [docs/planning/evidence.md](docs/planning/evidence.md); final validation is in [docs/planning/audits/2026-12-18-h5-validation.md](docs/planning/audits/2026-12-18-h5-validation.md); audit closure is in [docs/planning/audit-traceability.md](docs/planning/audit-traceability.md). External operator actions are tracked in the LatentLink coordination workspace. Add future task blocks here with IDs/tags/milestone metadata before starting work.
