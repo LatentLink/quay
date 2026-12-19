@@ -90,6 +90,7 @@ type waiter struct {
 	req        Request
 	seq        uint64
 	key        string
+	session    *sessionCount
 	granted    bool
 	notified   bool
 	err        error
@@ -205,7 +206,7 @@ func (s *Scheduler) Acquire(ctx context.Context, req Request) (*Lease, error) {
 	session := s.sessionLocked(key, req.Scope, req.SessionID)
 	aheadEligible := false
 	for _, queued := range s.waiters {
-		if queuedSession := s.sessions[queued.key]; queuedSession != nil && s.eligibleLocked(queuedSession) {
+		if queued.session != nil && s.eligibleLocked(queued.session) {
 			aheadEligible = true
 			break
 		}
@@ -227,6 +228,7 @@ func (s *Scheduler) Acquire(ctx context.Context, req Request) (*Lease, error) {
 	}
 	s.nextSeq++
 	w.seq = s.nextSeq
+	w.session = session
 	s.waiters = append(s.waiters, w)
 	session.queued++
 	s.dispatchLocked()
@@ -298,25 +300,9 @@ func (s *Scheduler) eligibleLocked(session *sessionCount) bool {
 }
 
 func (s *Scheduler) nextWaiterLocked() (int, *waiter) {
-	bestPriority := 0
-	found := false
-	for _, w := range s.waiters {
-		session := s.sessions[w.key]
-		if session == nil || !s.eligibleLocked(session) {
-			continue
-		}
-		if !found || w.req.Priority > bestPriority {
-			bestPriority = w.req.Priority
-			found = true
-		}
-	}
-	if !found {
-		return -1, nil
-	}
 	chosen := -1
 	for i, w := range s.waiters {
-		session := s.sessions[w.key]
-		if session == nil || !s.eligibleLocked(session) || w.req.Priority != bestPriority {
+		if w.session == nil || !s.eligibleLocked(w.session) {
 			continue
 		}
 		if chosen == -1 {
@@ -324,13 +310,24 @@ func (s *Scheduler) nextWaiterLocked() (int, *waiter) {
 			continue
 		}
 		candidate := s.waiters[chosen]
-		if candidate.key == s.lastSession && w.key != s.lastSession {
-			chosen = i
+		if w.req.Priority != candidate.req.Priority {
+			if w.req.Priority > candidate.req.Priority {
+				chosen = i
+			}
+			continue
+		}
+		if (w.key == s.lastSession) != (candidate.key == s.lastSession) {
+			if w.key != s.lastSession {
+				chosen = i
+			}
 			continue
 		}
 		if w.key != s.lastSession && w.seq < candidate.seq {
 			chosen = i
 		}
+	}
+	if chosen == -1 {
+		return -1, nil
 	}
 	return chosen, s.waiters[chosen]
 }
@@ -342,7 +339,7 @@ func (s *Scheduler) dispatchLocked() {
 			return
 		}
 		s.waiters = slices.Delete(s.waiters, index, index+1)
-		session := s.sessions[w.key]
+		session := w.session
 		if session != nil {
 			session.queued--
 			session.active++

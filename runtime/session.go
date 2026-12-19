@@ -250,6 +250,12 @@ func (s *Session) ensureOperational(ctx context.Context, op string) error {
 		return engine.NewError(engine.ErrUnavailable, engine.CodeContained, op,
 			fmt.Sprintf("session is %s", state), engine.WithDetail("containment_state", string(state)))
 	}
+	if evidence, applied := s.host.TrustEvidenceForScope(s.ref.Scope); applied &&
+		(evidence.Quarantined || (evidence.CredentialStatus != "" && evidence.CredentialStatus != "valid")) {
+		return engine.NewError(engine.ErrUnavailable, engine.CodeUnavailable, op,
+			"trust evidence is quarantined or credential status is not valid",
+			engine.WithDetail("credential_status", evidence.CredentialStatus))
+	}
 	return nil
 }
 

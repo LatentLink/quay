@@ -32,6 +32,7 @@ type Config struct {
 	// Local resource/lifecycle/trust bounds (configurable local policy, not
 	// DICE notional thresholds). Zero values normalize to safe defaults.
 	TrustMaxClockSkew       time.Duration
+	TrustSignalVerifier     func(TrustSignal) error
 	MaxSessions             int
 	MaxSessionsPerScope     int
 	SessionIdleTTL          time.Duration

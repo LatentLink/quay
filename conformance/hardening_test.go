@@ -21,7 +21,7 @@ func TestConformanceNineDICEObservableMappings(t *testing.T) {
 	t.Cleanup(func() { agent.shutdown(context.Background()) })
 	sessionRef := agent.sessionRef
 
-	// role_coherence_steps / interaction_turns / session_correlated_events:
+	// session_identity_stable_turns / interaction_turns / session_correlated_events:
 	// interaction output, per-session step/turn counters, and correlated telemetry.
 	for i := range 2 {
 		result, err := agent.interact("observable turn " + string(rune('A'+i)))

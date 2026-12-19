@@ -116,7 +116,7 @@ M6 adds local validation evidence without changing DICE metric/ground-truth owne
 
 | `conformance/dice` observable | Quay mapping / local evidence |
 |---|---|
-| `role_coherence_steps` | Per-session `step_count`/`turn_count` in `generation_completed` telemetry and `Session.Metrics`; treated only as a turn-count proxy, **not** DICE role-coherence-length measurement. |
+| `session_identity_stable_turns` | Per-session identity-stable interaction turns in `generation_completed` telemetry and `Session.Metrics`; treated only as a local identity-stability turn count, **not** DICE role-coherence-length measurement (renamed from the earlier turn-count proxy `role_coherence_steps`). |
 | `interaction_turns` | `Session.Metrics` step/turn counters and generation telemetry `interaction_depth`/`turn_count` across repeated interactions. |
 | `session_correlated_events` | Bounded fan-in telemetry hub filtered by session/correlation ID across runtime + endpoint sources. |
 | `local_memory_roundtrips` | Session artifact put/get and binding Linkport `MemoryStore` write/read with provenance; local-only/no global truth. |

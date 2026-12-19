@@ -39,13 +39,15 @@ func New(ctx context.Context, config Config) (*Bundle, error) {
 	if config.Model.Adapter == nil {
 		return nil, errors.New("composition: model adapter is required")
 	}
-	if provider, ok := config.Model.Adapter.(interface{ Descriptor() engine.ModelDescriptor }); ok {
-		advertised := provider.Descriptor()
-		descriptor := config.Model.Descriptor
-		if advertised.ID != descriptor.ID || advertised.Version != descriptor.Version || advertised.Profile != descriptor.Profile {
-			return nil, fmt.Errorf("composition: supplied model descriptor (%s/%s/%s) does not match adapter descriptor (%s/%s/%s)",
-				descriptor.ID, descriptor.Version, descriptor.Profile, advertised.ID, advertised.Version, advertised.Profile)
-		}
+	provider, ok := config.Model.Adapter.(interface{ Descriptor() engine.ModelDescriptor })
+	if !ok {
+		return nil, errors.New("composition: model adapter must expose Descriptor() (Order-0 O0-02 fails closed)")
+	}
+	advertised := provider.Descriptor()
+	descriptor := config.Model.Descriptor
+	if advertised.ID != descriptor.ID || advertised.Version != descriptor.Version || advertised.Profile != descriptor.Profile {
+		return nil, fmt.Errorf("composition: supplied model descriptor (%s/%s/%s) does not match adapter descriptor (%s/%s/%s)",
+			descriptor.ID, descriptor.Version, descriptor.Profile, advertised.ID, advertised.Version, advertised.Profile)
 	}
 	ownsHost := config.Host == nil
 	var host *runtime.Host

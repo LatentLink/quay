@@ -30,6 +30,7 @@ func newHost(t *testing.T, adapter engine.Engine, descriptor engine.ModelDescrip
 		ContextWindowPerSlot: 4096,
 		TruncationPolicy:     "prefix_keep",
 		PromptCacheMode:      engine.PromptCacheSession,
+		TrustSignalVerifier:  func(runtime.TrustSignal) error { return nil },
 	}))
 	if err != nil {
 		t.Fatalf("NewHost() = %v", err)

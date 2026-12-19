@@ -32,6 +32,17 @@ const (
 	TrustSignalAttestation      = security.TrustSignalAttestation
 )
 
+// TelemetryStats is a read-only snapshot of host telemetry retention/drop
+// counters for operator/evaluator polling without mutable hub access.
+type TelemetryStats struct {
+	Retained         int
+	Retention        int
+	Evicted          uint64
+	ProtectedEvicted uint64
+	Dropped          uint64
+	Sequence         uint64
+}
+
 // ExternalProvenance records externally supplied perturbation/attack/prompt/
 // control/human-influence metadata. Quay records it; it does not inject,
 // detect, or own metric definitions/ground truth.

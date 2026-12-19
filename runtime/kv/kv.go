@@ -75,6 +75,7 @@ type Store struct {
 	checkpoints    map[engine.SessionID][]Checkpoint
 	nextCheckpoint map[engine.SessionID]uint64
 	quarantined    map[engine.SessionID]bool
+	sessionLocks   map[engine.SessionID]*sync.Mutex
 }
 
 // NewStore constructs a KV store. dir may be empty for in-memory operation;
@@ -98,6 +99,7 @@ func NewStore(dir string, retention int, now func() time.Time) (*Store, error) {
 		checkpoints:    make(map[engine.SessionID][]Checkpoint),
 		nextCheckpoint: make(map[engine.SessionID]uint64),
 		quarantined:    make(map[engine.SessionID]bool),
+		sessionLocks:   make(map[engine.SessionID]*sync.Mutex),
 	}
 	if dir != "" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -116,6 +118,20 @@ func (s *Store) SetMaxBytes(maxBytes int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.maxBytes = maxBytes
+}
+
+// lockSession serializes operations for one session without holding the global
+// store mutex across disk I/O; operations on other sessions proceed.
+func (s *Store) lockSession(sessionID engine.SessionID) func() {
+	s.mu.Lock()
+	lock := s.sessionLocks[sessionID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		s.sessionLocks[sessionID] = lock
+	}
+	s.mu.Unlock()
+	lock.Lock()
+	return lock.Unlock
 }
 
 func (s *Store) loadLocked() error {
@@ -202,6 +218,7 @@ func (s *Store) NewHandle(sessionID engine.SessionID) (engine.KVHandle, error) {
 	if sessionID == "" {
 		return "", errors.New("kv: session id must not be empty")
 	}
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.quarantined[sessionID] {
@@ -221,6 +238,7 @@ func (s *Store) ValidateHandle(sessionID engine.SessionID, handle engine.KVHandl
 	if handle == "" {
 		return nil
 	}
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.quarantined[sessionID] {
@@ -234,6 +252,7 @@ func (s *Store) ValidateHandle(sessionID engine.SessionID, handle engine.KVHandl
 
 // IsQuarantined reports whether a session's KV state is quarantined.
 func (s *Store) IsQuarantined(sessionID engine.SessionID) bool {
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.quarantined[sessionID]
@@ -244,45 +263,56 @@ func (s *Store) SaveCheckpoint(sessionID engine.SessionID, data []byte) (Checkpo
 	if sessionID == "" {
 		return Checkpoint{}, errors.New("kv: session id must not be empty")
 	}
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.quarantined[sessionID] {
+		s.mu.Unlock()
 		return Checkpoint{}, ErrQuarantined
 	}
 	if s.maxBytes > 0 && len(data) > s.maxBytes {
+		s.mu.Unlock()
 		return Checkpoint{}, ErrCheckpointTooLarge
 	}
 	next := s.nextCheckpoint[sessionID] + 1
 	id := fmt.Sprintf("cp-%d", next)
+	retention := s.retention
+	maxBytes := s.maxBytes
+	existing := slices.Clone(s.checkpoints[sessionID])
+	s.mu.Unlock()
 	checkpoint := Checkpoint{ID: id, Data: slices.Clone(data), CreatedAt: s.now()}
-	if err := s.writeFileLocked(sessionID, checkpoint); err != nil {
+	if err := s.writeFile(sessionID, checkpoint); err != nil {
 		return Checkpoint{}, err
 	}
-	s.nextCheckpoint[sessionID] = next
-	s.checkpoints[sessionID] = append(s.checkpoints[sessionID], checkpoint)
-	slices.SortFunc(s.checkpoints[sessionID], compareCheckpoints)
-	for len(s.checkpoints[sessionID]) > s.retention {
-		oldest := s.checkpoints[sessionID][0]
-		if err := s.removeFileLocked(sessionID, oldest.ID); err != nil {
+	existing = append(existing, checkpoint)
+	kept := existing
+	var evicted []string
+	for len(kept) > retention {
+		evicted = append(evicted, kept[0].ID)
+		kept = kept[1:]
+	}
+	if maxBytes > 0 {
+		for checkpointBytes(kept) > maxBytes && len(kept) > 1 {
+			evicted = append(evicted, kept[0].ID)
+			kept = kept[1:]
+		}
+	}
+	for _, id := range evicted {
+		if err := s.removeFile(sessionID, id); err != nil {
 			return Checkpoint{}, err
 		}
-		s.checkpoints[sessionID] = s.checkpoints[sessionID][1:]
 	}
-	if s.maxBytes > 0 {
-		for checkpointBytes(s.checkpoints[sessionID]) > s.maxBytes && len(s.checkpoints[sessionID]) > 1 {
-			oldest := s.checkpoints[sessionID][0]
-			if err := s.removeFileLocked(sessionID, oldest.ID); err != nil {
-				return Checkpoint{}, err
-			}
-			s.checkpoints[sessionID] = s.checkpoints[sessionID][1:]
-		}
-	}
+	kept = slices.Clone(kept)
+	s.mu.Lock()
+	s.nextCheckpoint[sessionID] = next
+	s.checkpoints[sessionID] = kept
+	s.mu.Unlock()
 	return cloneCheckpoint(checkpoint), nil
 }
 
 // LoadCheckpoint returns a checkpoint unless the session/checkpoint is
 // quarantined.
 func (s *Store) LoadCheckpoint(sessionID engine.SessionID, id string) (Checkpoint, error) {
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.quarantined[sessionID] {
@@ -303,6 +333,7 @@ func (s *Store) LoadCheckpoint(sessionID engine.SessionID, id string) (Checkpoin
 // ListCheckpoints returns checkpoints in deterministic creation order. Data is
 // withheld for quarantined sessions/checkpoints; use Snapshot for rollback.
 func (s *Store) ListCheckpoints(sessionID engine.SessionID) []Checkpoint {
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := make([]Checkpoint, len(s.checkpoints[sessionID]))
@@ -325,15 +356,20 @@ func (s *Store) Quarantine(sessionID engine.SessionID) error {
 	if sessionID == "" {
 		return errors.New("kv: session id must not be empty")
 	}
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.quarantined[sessionID] = true
+	checkpoints := make([]Checkpoint, len(s.checkpoints[sessionID]))
+	for i := range s.checkpoints[sessionID] {
+		s.checkpoints[sessionID][i].Quarantined = true
+		checkpoints[i] = cloneCheckpoint(s.checkpoints[sessionID][i])
+	}
+	s.mu.Unlock()
 	if err := s.writeQuarantineMarkerLocked(sessionID); err != nil {
 		return err
 	}
-	for i := range s.checkpoints[sessionID] {
-		s.checkpoints[sessionID][i].Quarantined = true
-		if err := s.writeFileLocked(sessionID, s.checkpoints[sessionID][i]); err != nil {
+	for _, checkpoint := range checkpoints {
+		if err := s.writeFile(sessionID, checkpoint); err != nil {
 			return err
 		}
 	}
@@ -361,15 +397,20 @@ func (s *Store) Release(sessionID engine.SessionID) error {
 	if sessionID == "" {
 		return errors.New("kv: session id must not be empty")
 	}
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.quarantined, sessionID)
+	var updated []Checkpoint
 	for i := range s.checkpoints[sessionID] {
 		if !s.checkpoints[sessionID][i].Quarantined {
 			continue
 		}
 		s.checkpoints[sessionID][i].Quarantined = false
-		if err := s.writeFileLocked(sessionID, s.checkpoints[sessionID][i]); err != nil {
+		updated = append(updated, cloneCheckpoint(s.checkpoints[sessionID][i]))
+	}
+	s.mu.Unlock()
+	for _, checkpoint := range updated {
+		if err := s.writeFile(sessionID, checkpoint); err != nil {
 			return err
 		}
 	}
@@ -384,13 +425,14 @@ func (s *Store) Release(sessionID engine.SessionID) error {
 
 // Wipe deletes all handles and checkpoints for a session and clears quarantine.
 func (s *Store) Wipe(sessionID engine.SessionID) error {
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.handles, sessionID)
 	delete(s.nextHandle, sessionID)
 	delete(s.checkpoints, sessionID)
 	delete(s.nextCheckpoint, sessionID)
 	delete(s.quarantined, sessionID)
+	s.mu.Unlock()
 	if s.dir == "" {
 		return nil
 	}
@@ -402,6 +444,7 @@ func (s *Store) Wipe(sessionID engine.SessionID) error {
 
 // Snapshot captures handles/checkpoints for rollback/export.
 func (s *Store) Snapshot(sessionID engine.SessionID) SessionSnapshot {
+	defer s.lockSession(sessionID)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snapshot := SessionSnapshot{
@@ -423,8 +466,7 @@ func (s *Store) Snapshot(sessionID engine.SessionID) SessionSnapshot {
 // Restore replaces session KV state from a snapshot and rewrites persisted
 // checkpoint files.
 func (s *Store) Restore(sessionID engine.SessionID, snapshot SessionSnapshot) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockSession(sessionID)()
 	handles := make(map[engine.KVHandle]struct{}, len(snapshot.Handles))
 	for _, handle := range snapshot.Handles {
 		handles[handle] = struct{}{}
@@ -441,7 +483,7 @@ func (s *Store) Restore(sessionID engine.SessionID, snapshot SessionSnapshot) er
 			return fmt.Errorf("kv: reset session checkpoint directory: %w", err)
 		}
 		for _, checkpoint := range checkpoints {
-			if err := s.writeFileLocked(sessionID, checkpoint); err != nil {
+			if err := s.writeFile(sessionID, checkpoint); err != nil {
 				return err
 			}
 		}
@@ -451,6 +493,7 @@ func (s *Store) Restore(sessionID engine.SessionID, snapshot SessionSnapshot) er
 			}
 		}
 	}
+	s.mu.Lock()
 	s.handles[sessionID] = handles
 	s.checkpoints[sessionID] = checkpoints
 	s.nextHandle[sessionID] = snapshot.NextHandle
@@ -460,6 +503,7 @@ func (s *Store) Restore(sessionID engine.SessionID, snapshot SessionSnapshot) er
 	} else {
 		delete(s.quarantined, sessionID)
 	}
+	s.mu.Unlock()
 	return nil
 }
 
@@ -471,7 +515,7 @@ func checkpointBytes(checkpoints []Checkpoint) int {
 	return total
 }
 
-func (s *Store) writeFileLocked(sessionID engine.SessionID, checkpoint Checkpoint) error {
+func (s *Store) writeFile(sessionID engine.SessionID, checkpoint Checkpoint) error {
 	if !validCheckpointID(checkpoint.ID) {
 		return fmt.Errorf("kv: invalid checkpoint id %q", checkpoint.ID)
 	}
@@ -494,13 +538,39 @@ func (s *Store) writeFileLocked(sessionID engine.SessionID, checkpoint Checkpoin
 		return fmt.Errorf("kv: encode checkpoint: %w", err)
 	}
 	path := filepath.Join(dir, checkpoint.ID+".json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		return fmt.Errorf("kv: write checkpoint: %w", err)
+	temp, err := os.CreateTemp(dir, ".checkpoint-*.tmp")
+	if err != nil {
+		return fmt.Errorf("kv: create checkpoint temp: %w", err)
+	}
+	tempName := temp.Name()
+	cleanup := func() {
+		_ = temp.Close()
+		_ = os.Remove(tempName)
+	}
+	if _, err := temp.Write(encoded); err != nil {
+		cleanup()
+		return fmt.Errorf("kv: write checkpoint temp: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("kv: sync checkpoint temp: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(tempName)
+		return fmt.Errorf("kv: close checkpoint temp: %w", err)
+	}
+	if err := os.Rename(tempName, path); err != nil {
+		_ = os.Remove(tempName)
+		return fmt.Errorf("kv: rename checkpoint: %w", err)
+	}
+	if dirFile, err := os.Open(dir); err == nil {
+		_ = dirFile.Sync()
+		_ = dirFile.Close()
 	}
 	return nil
 }
 
-func (s *Store) removeFileLocked(sessionID engine.SessionID, id string) error {
+func (s *Store) removeFile(sessionID engine.SessionID, id string) error {
 	if !validCheckpointID(id) {
 		return fmt.Errorf("kv: invalid checkpoint id %q", id)
 	}

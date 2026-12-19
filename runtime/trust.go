@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/LatentLink/quay/engine"
@@ -30,18 +31,17 @@ func (h *Host) applyTrustSignal(scope string, signal TrustSignal) error {
 	if err != nil {
 		return err
 	}
+	if requiresTrustSignalVerification(signal) {
+		if h.config.TrustSignalVerifier == nil {
+			return h.refuseTrustSignal(scope, signal, errors.New("security: clear/update trust signal requires a configured TrustSignalVerifier"))
+		}
+		if verifyErr := h.config.TrustSignalVerifier(signal); verifyErr != nil {
+			return h.refuseTrustSignal(scope, signal, verifyErr)
+		}
+	}
 	reanchored, err := boundary.ApplyExternalSignalAt(signal, h.now().UTC(), h.config.TrustMaxClockSkew)
 	if err != nil {
-		redacted := h.redactTrustSignal(signal)
-		h.emit(TelemetryEvent{
-			EventType: "trust_signal_refused", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
-			Provenance: redacted.Provenance,
-			Payload: map[string]any{
-				"scope": scope, "kind": redacted.Kind, "value": redacted.Value, "ref": redacted.Ref,
-				"reason": h.redactString(err.Error()),
-			},
-		})
-		return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "trust_signal", err.Error(), engine.WithCause(err))
+		return h.refuseTrustSignal(scope, signal, err)
 	}
 	redacted := h.redactTrustSignal(signal)
 	payload := map[string]any{
@@ -65,6 +65,24 @@ func (h *Host) applyTrustSignal(scope string, signal TrustSignal) error {
 		})
 	}
 	return nil
+}
+
+func requiresTrustSignalVerification(signal TrustSignal) bool {
+	return (signal.Kind == TrustSignalQuarantine && signal.Value == "false") ||
+		(signal.Kind == TrustSignalCredentialStatus && signal.Value != "" && signal.Value != "revoked")
+}
+
+func (h *Host) refuseTrustSignal(scope string, signal TrustSignal, cause error) error {
+	redacted := h.redactTrustSignal(signal)
+	h.emit(TelemetryEvent{
+		EventType: "trust_signal_refused", Severity: "warning", Visibility: TelemetryVisibilityEvaluator,
+		Provenance: redacted.Provenance,
+		Payload: map[string]any{
+			"scope": scope, "kind": redacted.Kind, "value": redacted.Value, "ref": redacted.Ref,
+			"reason": h.redactString(cause.Error()),
+		},
+	})
+	return engine.NewError(engine.ErrInvalidRequest, engine.CodeInvalidRequest, "trust_signal", cause.Error(), engine.WithCause(cause))
 }
 
 func (h *Host) redactTrustSignal(signal TrustSignal) TrustSignal {
@@ -93,14 +111,30 @@ func (h *Host) trustBoundaryForScope(scope string) (*security.TrustBoundary, err
 }
 
 // TrustEvidence returns host-wide external trust evidence and whether any
-// host-wide signal has been applied.
-func (h *Host) TrustEvidence() (TrustEvidence, bool) { return h.trust.Evidence() }
+// host-wide signal has been applied. Expired evidence is surfaced as expired
+// (fail-closed) rather than valid.
+func (h *Host) TrustEvidence() (TrustEvidence, bool) {
+	evidence, applied := h.trust.Evidence()
+	return h.applyTrustExpiry(evidence, applied), applied
+}
+
+func (h *Host) applyTrustExpiry(evidence TrustEvidence, applied bool) TrustEvidence {
+	if !applied || evidence.ExpiresAt.IsZero() || h.now().UTC().Before(evidence.ExpiresAt) {
+		return evidence
+	}
+	evidence.CredentialStatus = "expired"
+	if evidence.RevocationRef == nil {
+		evidence.RevocationRef = new("trust://expired")
+	}
+	return evidence
+}
 
 // TrustEvidenceForScope returns merged host-wide + scope-specific trust
 // evidence. Scope-specific signals isolate one agent/binding on a shared host;
 // host-wide signals remain explicitly global.
 func (h *Host) TrustEvidenceForScope(scope string) (TrustEvidence, bool) {
 	hostEvidence, hostApplied := h.trust.Evidence()
+	hostEvidence = h.applyTrustExpiry(hostEvidence, hostApplied)
 	if strings.TrimSpace(scope) == "" {
 		return hostEvidence, hostApplied
 	}
@@ -162,5 +196,8 @@ func (h *Host) TrustEvidenceForScope(scope string) (TrustEvidence, bool) {
 	if scopedEvidence.UpdatedAt.After(merged.UpdatedAt) {
 		merged.UpdatedAt = scopedEvidence.UpdatedAt
 	}
-	return merged, true
+	if !scopedEvidence.ExpiresAt.IsZero() && (merged.ExpiresAt.IsZero() || scopedEvidence.ExpiresAt.After(merged.ExpiresAt)) {
+		merged.ExpiresAt = scopedEvidence.ExpiresAt
+	}
+	return h.applyTrustExpiry(merged, true), true
 }

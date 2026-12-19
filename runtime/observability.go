@@ -15,6 +15,20 @@ import (
 // Telemetry returns the host's single fan-in telemetry hub.
 func (h *Host) Telemetry() *TelemetryHub { return h.telemetry }
 
+// TelemetryStats returns read-only telemetry retention/drop counters for
+// polling paths that only need aggregate health rather than mutable hub access.
+func (h *Host) TelemetryStats() TelemetryStats {
+	stats := h.telemetry.Stats()
+	return TelemetryStats{
+		Retained:         stats.Retained,
+		Retention:        stats.Retention,
+		Evicted:          stats.Evicted,
+		ProtectedEvicted: stats.ProtectedEvicted,
+		Dropped:          h.telemetryDropped.Load(),
+		Sequence:         stats.Sequence,
+	}
+}
+
 // GuaranteeMetadata publishes machine-readable runtime/model guarantee metadata.
 func (h *Host) GuaranteeMetadata(modelID engine.ModelID) (GuaranteeMetadata, error) {
 	entry, ok := h.lookupModel(modelID)
@@ -51,6 +65,8 @@ func (h *Host) GuaranteeMetadata(modelID engine.ModelID) (GuaranteeMetadata, err
 			"latency/throughput/resource envelopes are declared metadata only; runtime does not measure or guarantee latency",
 			"recovery blast radius is computed from currently bound/in-flight local sessions; cross-process/host recovery and route policy remain external",
 			"external trust signals are host-scoped evidence only; trust/attestation/revocation policy and route exclusion remain external",
+			"quarantine clear/credential-valid signals require a configured TrustSignalVerifier and expired evidence fails closed as stale; trust signals, control records, and actuation hooks are unsigned local evidence unless an external authority/signature verifier is wired",
+			"control intervention has no built-in actuator and returns unsupported/refused; control records and containment state are local evidence, not externally authenticated actuation",
 		},
 		ResourceEnvelope: slices.Clone(descriptor.ResourceEnvelope),
 		Caches:           descriptor.Caches,

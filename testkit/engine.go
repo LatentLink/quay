@@ -13,6 +13,7 @@ import (
 type Engine struct {
 	Clock func() time.Time
 
+	DescriptorFn        func() engine.ModelDescriptor
 	InfoFn              func(context.Context) (engine.Info, error)
 	ValidateFn          func(context.Context, engine.ModelDescriptor) error
 	LoadFn              func(context.Context, engine.LoadRequest) (engine.LoadResult, error)
@@ -40,6 +41,14 @@ func (e *Engine) now() time.Time {
 		return e.Clock().UTC()
 	}
 	return time.Unix(1, 0).UTC()
+}
+
+// Descriptor returns the configured model descriptor when DescriptorFn is set.
+func (e *Engine) Descriptor() engine.ModelDescriptor {
+	if e.DescriptorFn != nil {
+		return e.DescriptorFn()
+	}
+	return engine.ModelDescriptor{}
 }
 
 func (e *Engine) Info(ctx context.Context) (engine.Info, error) {

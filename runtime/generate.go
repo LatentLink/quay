@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	goruntime "runtime"
 	"slices"
 	"sync"
 	"time"
@@ -394,7 +395,8 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (stre
 		}
 		return nil, err
 	}
-	return &measuredStream{
+	core := &streamCore{
+		done:         make(chan struct{}),
 		inner:        newValidatingStream(adapterStream, request),
 		session:      session,
 		turnID:       turnID,
@@ -409,7 +411,17 @@ func (h *Host) Stream(ctx context.Context, request engine.GenerateRequest) (stre
 		handle:       request.ModelHandle,
 		modelID:      entry.descriptor.ID,
 		ref:          SessionRef{SessionID: request.Session.SessionID, Scope: request.Session.MemoryScope},
-	}, nil
+	}
+	measured := &measuredStream{core: core}
+	goruntime.AddCleanup(measured, finalizeAbandonedStream, core)
+	go func() {
+		select {
+		case <-execCtx.Done():
+			core.finish(measure.OutcomeCanceled, execCtx.Err(), false, nil)
+		case <-core.done:
+		}
+	}()
+	return measured, nil
 }
 
 // Tokenize tokenizes input through the selected engine adapter.
@@ -526,6 +538,10 @@ func errorCode(err error) string {
 }
 
 type measuredStream struct {
+	core *streamCore
+}
+
+type streamCore struct {
 	inner        engine.Stream
 	session      *Session
 	turnID       engine.TurnID
@@ -542,15 +558,19 @@ type measuredStream struct {
 	ref          SessionRef
 	mu           sync.Mutex
 	finished     bool
+	done         chan struct{}
 }
 
-func (s *measuredStream) finish(outcome measure.Outcome, err error, _ bool, stats *engine.GenerationStats) {
+func (s *streamCore) finish(outcome measure.Outcome, err error, _ bool, stats *engine.GenerationStats) {
 	s.mu.Lock()
 	if s.finished {
 		s.mu.Unlock()
 		return
 	}
 	s.finished = true
+	if s.done != nil {
+		close(s.done)
+	}
 	s.mu.Unlock()
 	code := ""
 	if err != nil {
@@ -611,7 +631,7 @@ func (s *measuredStream) finish(outcome measure.Outcome, err error, _ bool, stat
 	})
 }
 
-func (s *measuredStream) Next() (engine.StreamFrame, error) {
+func (s *streamCore) Next() (engine.StreamFrame, error) {
 	frame, err := s.inner.Next()
 	if err != nil {
 		if structured, ok := engine.AsError(err); ok {
@@ -645,13 +665,24 @@ func (s *measuredStream) Next() (engine.StreamFrame, error) {
 	return frame, nil
 }
 
-func (s *measuredStream) Close() error {
+func (s *streamCore) Close() error {
 	err := s.inner.Close()
 	if structured, ok := engine.AsError(err); ok {
 		err = s.session.host.redactEngineError(structured)
 	}
 	s.finish(measure.OutcomeCanceled, nil, false, nil)
 	return err
+}
+
+func (s *measuredStream) Next() (engine.StreamFrame, error) { return s.core.Next() }
+
+func (s *measuredStream) Close() error { return s.core.Close() }
+
+func finalizeAbandonedStream(core *streamCore) {
+	if core == nil || core.session == nil {
+		return
+	}
+	core.finish(measure.OutcomeCanceled, context.Canceled, false, nil)
 }
 
 func (h *Host) applyPromptCacheMode(request engine.GenerateRequest) engine.GenerateRequest {

@@ -27,6 +27,7 @@ func testConfig() runtime.Config {
 		ContextWindowPerSlot: 128,
 		TruncationPolicy:     "prefix_keep",
 		PromptCacheMode:      engine.PromptCacheSession,
+		TrustSignalVerifier:  func(runtime.TrustSignal) error { return nil },
 	}
 }
 

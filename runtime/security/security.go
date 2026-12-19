@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/LatentLink/quay/engine"
@@ -27,8 +27,9 @@ const DefaultMaxTrustClockSkew = 5 * time.Minute
 
 // Redactor replaces registered secret values and sensitive map keys.
 type Redactor struct {
-	mu      sync.RWMutex
-	secrets []string
+	mu       sync.Mutex
+	secrets  []string
+	replacer atomic.Pointer[strings.Replacer]
 }
 
 // NewRedactor constructs a redactor with optional secret values.
@@ -51,8 +52,20 @@ func (r *Redactor) AddSecret(value string) {
 		return
 	}
 	r.secrets = append(r.secrets, value)
-	// Longest first so overlapping secrets redact predictably.
-	sort.SliceStable(r.secrets, func(i, j int) bool { return len(r.secrets[i]) > len(r.secrets[j]) })
+	slices.SortStableFunc(r.secrets, func(a, b string) int {
+		if len(a) > len(b) {
+			return -1
+		}
+		if len(a) < len(b) {
+			return 1
+		}
+		return 0
+	})
+	pairs := make([]string, 0, len(r.secrets)*2)
+	for _, secret := range r.secrets {
+		pairs = append(pairs, secret, redactedValue)
+	}
+	r.replacer.Store(strings.NewReplacer(pairs...))
 }
 
 // RedactString replaces registered secret values with [REDACTED].
@@ -60,13 +73,11 @@ func (r *Redactor) RedactString(value string) string {
 	if value == "" {
 		return ""
 	}
-	r.mu.RLock()
-	secrets := slices.Clone(r.secrets)
-	r.mu.RUnlock()
-	for _, secret := range secrets {
-		value = strings.ReplaceAll(value, secret, redactedValue)
+	replacer := r.replacer.Load()
+	if replacer == nil {
+		return value
 	}
-	return value
+	return replacer.Replace(value)
 }
 
 // RedactMap returns a deep-copied map with sensitive keys and registered
@@ -122,15 +133,18 @@ func (r *Redactor) RedactValue(value any) any {
 	}
 }
 
+var sensitiveKeyReplacer = strings.NewReplacer("-", "_", ".", "_", " ", "_")
+
+var sensitiveKeyCandidates = []string{
+	"secret", "password", "passwd", "passphrase", "api_key", "apikey",
+	"authorization", "credential", "private_key", "access_key",
+	"token", "refresh_token", "session_token", "bearer_token",
+	"cookie", "set_cookie", "signature", "pat",
+}
+
 func sensitiveKey(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	normalized = strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(normalized)
-	for _, candidate := range []string{
-		"secret", "password", "passwd", "passphrase", "api_key", "apikey",
-		"authorization", "credential", "private_key", "access_key",
-		"token", "refresh_token", "session_token", "bearer_token",
-		"cookie", "set_cookie", "signature", "pat",
-	} {
+	normalized := sensitiveKeyReplacer.Replace(strings.ToLower(strings.TrimSpace(key)))
+	for _, candidate := range sensitiveKeyCandidates {
 		if normalized == candidate || strings.HasSuffix(normalized, "_"+candidate) || strings.HasPrefix(normalized, candidate+"_") {
 			return true
 		}
@@ -239,6 +253,7 @@ type TrustEvidence struct {
 	RevocationRef    *string
 	Provenance       engine.Provenance
 	UpdatedAt        time.Time
+	ExpiresAt        time.Time
 }
 
 // TrustSignal is an externally supplied revocation/quarantine/credential/
@@ -251,6 +266,7 @@ type TrustSignal struct {
 	Reason     string
 	Provenance engine.Provenance
 	ObservedAt time.Time
+	ExpiresAt  time.Time
 }
 
 const (
@@ -322,8 +338,17 @@ func (t *TrustBoundary) ApplyExternalSignalAt(signal TrustSignal, now time.Time,
 	}
 	requiresClearProvenance := (signal.Kind == TrustSignalQuarantine && signal.Value == "false") ||
 		(signal.Kind == TrustSignalCredentialStatus && signal.Value != "" && signal.Value != "revoked")
-	if requiresClearProvenance && strings.TrimSpace(signal.Ref) == "" && strings.TrimSpace(signal.Provenance.Source) == "" {
-		return false, fmt.Errorf("security: %s clear/update signal requires ref or provenance source", signal.Kind)
+	if requiresClearProvenance {
+		if strings.TrimSpace(signal.Ref) == "" && strings.TrimSpace(signal.Provenance.Source) == "" {
+			return false, fmt.Errorf("security: %s clear/update signal requires ref or provenance source", signal.Kind)
+		}
+		source := strings.ToLower(strings.TrimSpace(signal.Provenance.Source))
+		if source != "" && (strings.HasPrefix(source, "agent") || strings.HasPrefix(source, "self") || strings.HasPrefix(source, "untrusted")) {
+			return false, fmt.Errorf("security: %s clear/update signal requires a non-agent provenance source", signal.Kind)
+		}
+	}
+	if !signal.ExpiresAt.IsZero() && signal.ExpiresAt.Before(observed) {
+		return false, errors.New("security: trust signal expires_at must not precede observed_at")
 	}
 	next := cloneTrustEvidence(t.evidence)
 	switch signal.Kind {
@@ -370,6 +395,9 @@ func (t *TrustBoundary) ApplyExternalSignalAt(signal TrustSignal, now time.Time,
 	}
 	if !observed.Before(next.UpdatedAt) {
 		next.UpdatedAt = observed
+	}
+	if !signal.ExpiresAt.IsZero() {
+		next.ExpiresAt = signal.ExpiresAt.UTC()
 	}
 	t.evidence = next
 	if t.lastObserved == nil {

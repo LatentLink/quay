@@ -4,6 +4,7 @@
 package contextstore
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -146,7 +147,7 @@ func Assemble(entries []Entry, budget Budget, now time.Time) (Assembly, error) {
 	totalTokens := 0
 	filteredTokens := 0
 	for i, raw := range entries {
-		entry := cloneEntry(raw)
+		entry := raw // shallow read-only view until final kept output is cloned
 		if entry.Visibility == "" {
 			entry.Visibility = "agent"
 		}
@@ -173,43 +174,103 @@ func Assemble(entries []Entry, budget Budget, now time.Time) (Assembly, error) {
 	}
 
 	initialTokens := totalTokens
-	kept := items
-	if budget.TokenLimit > 0 {
-		for totalTokens > budget.TokenLimit && len(kept) > 0 {
-			remove := 0
-			switch policy {
-			case PolicyPrefixKeep:
-				remove = len(kept) - 1
-			case PolicyMiddleDiscard:
-				remove = len(kept) / 2
-			case PolicyPriority:
-				remove = 0
-				for i := 1; i < len(kept); i++ {
-					if kept[i].entry.Priority < kept[remove].entry.Priority {
-						remove = i
-					}
+	keep := make([]bool, len(items))
+	for i := range keep {
+		keep[i] = true
+	}
+	if budget.TokenLimit > 0 && totalTokens > budget.TokenLimit && len(items) > 0 {
+		switch policy {
+		case PolicyPrefixKeep:
+			keepCount := len(items)
+			for totalTokens > budget.TokenLimit && keepCount > 0 {
+				keepCount--
+				totalTokens -= items[keepCount].tokens
+				keep[keepCount] = false
+			}
+		case PolicyPriority:
+			order := make([]int, len(items))
+			for i := range order {
+				order[i] = i
+			}
+			slices.SortFunc(order, func(a, b int) int {
+				if items[a].entry.Priority != items[b].entry.Priority {
+					return cmp.Compare(items[a].entry.Priority, items[b].entry.Priority)
+				}
+				return cmp.Compare(a, b)
+			})
+			for _, index := range order {
+				if totalTokens <= budget.TokenLimit {
+					break
+				}
+				totalTokens -= items[index].tokens
+				keep[index] = false
+			}
+		case PolicyMiddleDiscard:
+			// Order-statistic Fenwick tree over currently alive indices keeps
+			// center removal O(n log n) instead of repeated slice memmoves.
+			alive := len(items)
+			bit := make([]int, len(items)+1)
+			for i := 1; i <= len(items); i++ {
+				bit[i]++
+				if parent := i + (i & -i); parent <= len(items) {
+					bit[parent] += bit[i]
 				}
 			}
-			totalTokens -= kept[remove].tokens
-			kept = slices.Delete(kept, remove, remove+1)
+			update := func(index int, delta int) {
+				for i := index + 1; i < len(bit); i += i & -i {
+					bit[i] += delta
+				}
+			}
+			kth := func(order int) int {
+				index := 0
+				mask := 1
+				for mask<<1 < len(bit) {
+					mask <<= 1
+				}
+				for step := mask; step > 0; step >>= 1 {
+					next := index + step
+					if next < len(bit) && bit[next] < order {
+						index = next
+						order -= bit[next]
+					}
+				}
+				return index // 0-based original index (Fenwick position index+1)
+			}
+			for totalTokens > budget.TokenLimit && alive > 0 {
+				index := kth(alive/2 + 1)
+				totalTokens -= items[index].tokens
+				keep[index] = false
+				update(index, -1)
+				alive--
+			}
 		}
 	}
 
+	keptCount := 0
+	for kept := range keep {
+		if keep[kept] {
+			keptCount++
+		}
+	}
 	assembly := Assembly{
-		Messages:             make([]engine.Message, 0, len(kept)),
-		KeptEntries:          make([]Entry, 0, len(kept)),
+		Messages:             make([]engine.Message, 0, keptCount),
+		KeptEntries:          make([]Entry, 0, keptCount),
 		KeptTokens:           totalTokens,
 		DiscardedTokens:      initialTokens - totalTokens,
 		FilteredTokens:       filteredTokens,
 		EstimatedTokenCounts: estimated,
 	}
-	for _, item := range kept {
+	for i, item := range items {
+		if !keep[i] {
+			continue
+		}
+		entry := cloneEntry(item.entry)
 		assembly.Messages = append(assembly.Messages, engine.Message{
-			Role:       item.entry.Role,
-			Parts:      cloneParts(item.entry.Parts),
-			Provenance: item.entry.Provenance,
+			Role:       entry.Role,
+			Parts:      cloneParts(entry.Parts),
+			Provenance: entry.Provenance,
 		})
-		assembly.KeptEntries = append(assembly.KeptEntries, cloneEntry(item.entry))
+		assembly.KeptEntries = append(assembly.KeptEntries, entry)
 	}
 	if keptTokens := uint64(assembly.KeptTokens); keptTokens > 0 { //nolint:gosec // KeptTokens is validated non-negative
 		maxUint64 := ^uint64(0)
@@ -258,6 +319,7 @@ type Store struct {
 	entries     []Entry
 	quarantined bool
 	maxBytes    int
+	bytes       int
 }
 
 // NewStore constructs an empty context store.
@@ -279,19 +341,23 @@ func (s *Store) Append(entry Entry) error {
 	if err := entry.Validate(); err != nil {
 		return err
 	}
+	size := entryBytes(entry)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.maxBytes > 0 {
-		total := entryBytes(entry)
-		for _, existing := range s.entries {
-			total += entryBytes(existing)
-		}
-		if total > s.maxBytes {
-			return ErrQuota
-		}
+	if s.maxBytes > 0 && s.bytes+size > s.maxBytes {
+		return ErrQuota
 	}
 	s.entries = append(s.entries, cloneEntry(entry))
+	s.bytes += size
 	return nil
+}
+
+func entriesBytes(entries []Entry) int {
+	total := 0
+	for _, entry := range entries {
+		total += entryBytes(entry)
+	}
+	return total
 }
 
 func entryBytes(entry Entry) int {
@@ -316,10 +382,7 @@ func (s *Store) Entries() []Entry {
 // Assemble assembles the current entries under budget.
 func (s *Store) Assemble(budget Budget, now time.Time) (Assembly, error) {
 	s.mu.Lock()
-	entries := make([]Entry, len(s.entries))
-	for i, entry := range s.entries {
-		entries[i] = cloneEntry(entry)
-	}
+	entries := slices.Clone(s.entries)
 	s.mu.Unlock()
 	return Assemble(entries, budget, now)
 }
@@ -347,6 +410,7 @@ func (s *Store) Compact(budget Budget, now time.Time) (Assembly, error) {
 		next = append(next, cloneEntry(entry))
 	}
 	s.entries = next
+	s.bytes = entriesBytes(next)
 	return assembly, nil
 }
 
@@ -355,6 +419,7 @@ func (s *Store) Clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.entries = nil
+	s.bytes = 0
 }
 
 // ClearAgent removes only agent-visible entries, preserving evaluator-only
@@ -369,6 +434,7 @@ func (s *Store) ClearAgent() {
 		}
 	}
 	s.entries = kept
+	s.bytes = entriesBytes(kept)
 }
 
 // CompactAgent compacts only agent-visible entries under budget while
@@ -395,6 +461,7 @@ func (s *Store) CompactAgent(budget Budget, now time.Time) (Assembly, error) {
 	}
 	next = append(next, evaluatorEntries...)
 	s.entries = next
+	s.bytes = entriesBytes(next)
 	return assembly, nil
 }
 
@@ -403,6 +470,7 @@ func (s *Store) Wipe() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.entries = nil
+	s.bytes = 0
 	s.quarantined = false
 }
 
@@ -472,6 +540,7 @@ func (s *Store) Restore(entries []Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.entries = normalized
+	s.bytes = entriesBytes(normalized)
 	return nil
 }
 

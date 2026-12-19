@@ -72,15 +72,27 @@ type Filter struct {
 // Hub is a bounded in-memory fan-in recorder shared by runtime and endpoint
 // event paths.
 type Hub struct {
-	mu        sync.Mutex
-	now       func() time.Time
-	timebase  string
-	retention int
-	redactor  Redactor
-	events    []Event
-	sequence  uint64
-	corrSeq   uint64
-	evicted   uint64
+	mu               sync.Mutex
+	now              func() time.Time
+	timebase         string
+	retention        int
+	redactor         Redactor
+	events           []Event
+	head             int
+	unprotected      int
+	sequence         uint64
+	corrSeq          uint64
+	evicted          uint64
+	protectedEvicted uint64
+}
+
+// Stats is a read-only snapshot of hub retention counters.
+type Stats struct {
+	Retained         int
+	Retention        int
+	Evicted          uint64
+	ProtectedEvicted uint64
+	Sequence         uint64
 }
 
 // NewHub constructs a telemetry hub with an explicit clock/retention/redactor.
@@ -115,6 +127,23 @@ func (h *Hub) Record(event Event) (Event, error) {
 	if !validVisibility(event.Visibility) {
 		return Event{}, fmt.Errorf("telemetry: invalid visibility %q", event.Visibility)
 	}
+	// Redact outside the hub lock; redaction is independent and can be costly.
+	event.EventType = h.redactString(event.EventType)
+	event.Severity = h.redactString(event.Severity)
+	event.Source = h.redactString(event.Source)
+	event.AdaptorID = h.redactString(event.AdaptorID)
+	event.AgentID = h.redactString(event.AgentID)
+	event.CorrelationID = h.redactString(event.CorrelationID)
+	event.OperationID = h.redactString(event.OperationID)
+	event.ServiceID = h.redactString(event.ServiceID)
+	event.Mode = h.redactString(event.Mode)
+	event.Timebase = h.redactString(event.Timebase)
+	event.ContextRef = h.redactString(event.ContextRef)
+	event.Payload = h.redactMap(event.Payload)
+	event.Provenance.Source = h.redactString(event.Provenance.Source)
+	event.Provenance.Version = h.redactString(event.Provenance.Version)
+	event.Provenance.Digest = h.redactString(event.Provenance.Digest)
+	event.Provenance.Notes = h.redactString(event.Provenance.Notes)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.sequence++
@@ -148,44 +177,67 @@ func (h *Hub) Record(event Event) (Event, error) {
 			event.CorrelationID = fmt.Sprintf("corr-%d", h.corrSeq)
 		}
 	}
-	event.EventID = h.redactString(event.EventID)
-	event.EventType = h.redactString(event.EventType)
-	event.Severity = h.redactString(event.Severity)
-	event.Source = h.redactString(event.Source)
-	event.AdaptorID = h.redactString(event.AdaptorID)
-	event.AgentID = h.redactString(event.AgentID)
-	event.CorrelationID = h.redactString(event.CorrelationID)
-	event.OperationID = h.redactString(event.OperationID)
-	event.ServiceID = h.redactString(event.ServiceID)
-	event.Mode = h.redactString(event.Mode)
-	event.Timebase = h.redactString(event.Timebase)
-	event.ContextRef = h.redactString(event.ContextRef)
-	event.Payload = h.redactMap(event.Payload)
-	event.Provenance.Source = h.redactString(event.Provenance.Source)
-	event.Provenance.Version = h.redactString(event.Provenance.Version)
-	event.Provenance.Digest = h.redactString(event.Provenance.Digest)
-	event.Provenance.Notes = h.redactString(event.Provenance.Notes)
-	h.events = append(h.events, cloneEvent(event))
-	for len(h.events) > h.retention {
-		index := 0
-		for i, existing := range h.events {
-			if !protectedEvent(existing.EventType) {
-				index = i
+	h.storeEventLocked(event)
+	return cloneEvent(event), nil
+}
+
+func (h *Hub) storeEventLocked(event Event) {
+	stored := cloneEvent(event)
+	if len(h.events) < h.retention {
+		h.events = append(h.events, stored)
+		if !protectedEvent(event.EventType) {
+			h.unprotected++
+		}
+		return
+	}
+	n := len(h.events)
+	evictIndex := 0
+	switch {
+	case h.unprotected > 0:
+		for i := 0; i < n; i++ {
+			if !protectedEvent(h.events[(h.head+i)%n].EventType) {
+				evictIndex = i
 				break
 			}
 		}
-		h.events = slices.Delete(h.events, index, index+1)
+	case !protectedEvent(event.EventType):
+		// All retained events are protected; drop the new unprotected event
+		// rather than silently evicting protected evidence.
 		h.evicted++
+		return
+	default:
+		h.protectedEvicted++
 	}
-	return cloneEvent(event), nil
+	physical := (h.head + evictIndex) % n
+	evictedEvent := h.events[physical]
+	if !protectedEvent(evictedEvent.EventType) {
+		h.unprotected--
+	}
+	if evictIndex == 0 {
+		h.events[h.head] = stored
+		h.head = (h.head + 1) % n
+	} else {
+		for i := evictIndex; i < n-1; i++ {
+			h.events[(h.head+i)%n] = h.events[(h.head+i+1)%n]
+		}
+		h.events[(h.head+n-1)%n] = stored
+	}
+	if !protectedEvent(event.EventType) {
+		h.unprotected++
+	}
+	h.evicted++
 }
 
 // Events returns filtered copies of retained events in order.
 func (h *Hub) Events(filter Filter) []Event {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	result := make([]Event, 0, len(h.events))
-	for _, event := range h.events {
+	snapshot := make([]Event, len(h.events))
+	for i := range snapshot {
+		snapshot[i] = h.events[(h.head+i)%len(h.events)]
+	}
+	h.mu.Unlock()
+	result := make([]Event, 0, len(snapshot))
+	for _, event := range snapshot {
 		if filter.SessionID != "" && event.SessionID != filter.SessionID {
 			continue
 		}
@@ -242,7 +294,32 @@ func (h *Hub) Len() int {
 func (h *Hub) Clear() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.evicted += uint64(len(h.events))
 	h.events = nil
+	h.head = 0
+	h.unprotected = 0
+}
+
+// Stats returns a read-only snapshot of retention counters without exposing
+// mutable hub state.
+func (h *Hub) Stats() Stats {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return Stats{
+		Retained:         len(h.events),
+		Retention:        h.retention,
+		Evicted:          h.evicted,
+		ProtectedEvicted: h.protectedEvicted,
+		Sequence:         h.sequence,
+	}
+}
+
+// ProtectedEvicted reports protected events evicted when all retained events
+// were protected and bounded retention required dropping one.
+func (h *Hub) ProtectedEvicted() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.protectedEvicted
 }
 
 func (h *Hub) redactString(value string) string {

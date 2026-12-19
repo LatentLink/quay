@@ -127,6 +127,7 @@ func configFor(profile engine.AccessProfile, options ...func(*composition.Config
 			ContextWindowPerSlot: 4096,
 			TruncationPolicy:     "prefix_keep",
 			PromptCacheMode:      engine.PromptCacheSession,
+			TrustSignalVerifier:  func(runtime.TrustSignal) error { return nil },
 		},
 		Model: composition.Model{
 			Adapter:    adapter,
@@ -515,7 +516,8 @@ func TestDerivedManifestHonorsEffectiveProfileAndAvailability(t *testing.T) {
 		mockAdapter := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow))
 		descriptor := mockAdapter.Descriptor()
 		scripted := &testkit.Engine{
-			Clock: fixedNow,
+			Clock:        fixedNow,
+			DescriptorFn: func() engine.ModelDescriptor { return descriptor },
 			ProbeFn: func(_ context.Context, request engine.ProbeRequest) (engine.ProbeResult, error) {
 				capability := engine.Capability{}
 				for _, candidate := range descriptor.Capabilities {
@@ -669,7 +671,8 @@ func TestNewCleansUpHostAfterFailure(t *testing.T) {
 	descriptor := adapter.Descriptor()
 	shutdownCalls := 0
 	scripted := &testkit.Engine{
-		Clock: fixedNow,
+		Clock:        fixedNow,
+		DescriptorFn: func() engine.ModelDescriptor { return descriptor },
 		ShutdownFn: func(context.Context) error {
 			shutdownCalls++
 			return nil
@@ -723,8 +726,11 @@ func TestBundleShutdown(t *testing.T) {
 
 type probeOverrideAdapter struct {
 	engine.Engine
+	base  *mock.Engine
 	drift bool
 }
+
+func (a *probeOverrideAdapter) Descriptor() engine.ModelDescriptor { return a.base.Descriptor() }
 
 func (a *probeOverrideAdapter) Probe(ctx context.Context, request engine.ProbeRequest) (engine.ProbeResult, error) {
 	result, err := a.Engine.Probe(ctx, request)
@@ -740,7 +746,7 @@ func (a *probeOverrideAdapter) Probe(ctx context.Context, request engine.ProbeRe
 
 func TestBundleRevalidateProbesDetectsPostStartDrift(t *testing.T) {
 	base := mock.New(mock.WithProfile(engine.ProfileOpenDeep), mock.WithClock(fixedNow), mock.WithEnvironment("test-env"))
-	adapter := &probeOverrideAdapter{Engine: base}
+	adapter := &probeOverrideAdapter{Engine: base, base: base}
 	config := configFor(engine.ProfileOpenDeep, func(config *composition.Config) {
 		config.Model.Adapter = adapter
 		config.Model.Descriptor = base.Descriptor()
