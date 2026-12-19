@@ -1,9 +1,5 @@
 # Quay
 
-<p align="center">
-  <img src="assets/images/quay-banner.svg" alt="Quay — local inference runtime and engine seam" width="100%">
-</p>
-
 <p align="center"><strong>Local inference runtime and engine seam behind Linkport.</strong></p>
 
 Quay is the onboard runtime and engine substrate that Convoy composes behind Linkport's southbound provider ports: engine-neutral lifecycle, sessions and state, resource-aware scheduling, adapters, and control/containment/trust/telemetry mechanics. Local conformance and validation evidence is verification only — not operational certification or DICE program simulation validation.
