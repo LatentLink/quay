@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	goruntime "runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,12 +182,12 @@ func TestTelemetryStatsReadOnlySnapshot(t *testing.T) {
 }
 
 type trackingStream struct {
-	closed bool
+	closed atomic.Bool
 }
 
 func (s *trackingStream) Next() (engine.StreamFrame, error) { return engine.StreamFrame{}, io.EOF }
 func (s *trackingStream) Close() error {
-	s.closed = true
+	s.closed.Store(true)
 	return nil
 }
 
@@ -222,7 +223,11 @@ func TestAbandonedStreamClosesInnerAndFinalizerReleasesSlot(t *testing.T) {
 	for host.CapacityReport().ActiveRequests != 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if !tracked.closed {
+	deadline = time.Now().Add(2 * time.Second)
+	for !tracked.closed.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !tracked.closed.Load() {
 		t.Fatal("abandoned canceled stream did not close inner engine stream")
 	}
 	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
@@ -294,5 +299,69 @@ func TestStaleIdentityDoesNotExtendTrustExpiry(t *testing.T) {
 	evidence, _ := boundary.Evidence()
 	if !evidence.ExpiresAt.Equal(now.Add(time.Hour)) {
 		t.Fatalf("ExpiresAt extended by stale identity signal: %s", evidence.ExpiresAt)
+	}
+}
+
+func TestScopedExpiredTrustIsNotMaskedByHostExpiry(t *testing.T) {
+	now := fixedTime
+	host, _ := newMutableClockHost(t, &now, func(runtime.TrustSignal) error { return nil })
+	if err := host.ApplyTrustSignal(runtime.TrustSignal{
+		Kind: runtime.TrustSignalCredentialStatus, Value: "valid", Ref: "credential://host",
+		ExpiresAt: now.Add(5 * time.Hour),
+	}); err != nil {
+		t.Fatalf("ApplyTrustSignal(host valid) = %v", err)
+	}
+	if err := host.ApplyTrustSignalForScope("agent-a", runtime.TrustSignal{
+		Kind: runtime.TrustSignalCredentialStatus, Value: "valid", Ref: "credential://a",
+		ExpiresAt: now.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("ApplyTrustSignalForScope(a valid) = %v", err)
+	}
+	now = now.Add(2 * time.Hour)
+	evidence, applied := host.TrustEvidenceForScope("agent-a")
+	if !applied || evidence.CredentialStatus == "valid" {
+		t.Fatalf("expired scoped credential masked by host expiry: %+v applied=%t", evidence, applied)
+	}
+	if evidence.CredentialStatus != "expired" {
+		t.Fatalf("scoped expired credential status = %q, want expired", evidence.CredentialStatus)
+	}
+	session, err := host.OpenSession(t.Context(), runtime.SessionRef{SessionID: "scoped-expiry", Scope: "agent-a"})
+	if err != nil {
+		t.Fatalf("OpenSession() = %v", err)
+	}
+	if err := session.AppendContext(t.Context(), runtime.ContextEntry{
+		Role: "user", Parts: []engine.InputPart{{Modality: engine.ModalityText, Text: "blocked"}},
+	}); !engine.HasCode(err, engine.CodeUnavailable) {
+		t.Fatalf("AppendContext(scoped expired trust) = %v, want unavailable", err)
+	}
+}
+
+func TestPerAxisNewerSignalUpdatesExpiry(t *testing.T) {
+	boundary := security.NewTrustBoundary(security.TrustEvidence{})
+	base := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	now := base.Add(10 * time.Hour)
+	if _, err := boundary.ApplyExternalSignalAt(security.TrustSignal{
+		Kind: security.TrustSignalCredentialStatus, Value: "valid", Ref: "credential://1",
+		ObservedAt: base, ExpiresAt: base.Add(5 * time.Hour),
+	}, now, 0); err != nil {
+		t.Fatalf("credential initial = %v", err)
+	}
+	if _, err := boundary.ApplyExternalSignalAt(security.TrustSignal{
+		Kind: security.TrustSignalQuarantine, Value: "true", Ref: "quarantine://1",
+		ObservedAt: base.Add(5 * time.Minute), ExpiresAt: base.Add(20 * time.Hour),
+	}, now, 0); err != nil {
+		t.Fatalf("quarantine = %v", err)
+	}
+	// Newer on its own credential axis but older than the quarantine axis's
+	// global UpdatedAt: a tighter expiry must still take effect.
+	if _, err := boundary.ApplyExternalSignalAt(security.TrustSignal{
+		Kind: security.TrustSignalCredentialStatus, Value: "valid", Ref: "credential://2",
+		ObservedAt: base.Add(2 * time.Minute), ExpiresAt: base.Add(2 * time.Hour),
+	}, now, 0); err != nil {
+		t.Fatalf("credential update = %v", err)
+	}
+	evidence, _ := boundary.Evidence()
+	if !evidence.ExpiresAt.Equal(base.Add(2 * time.Hour)) {
+		t.Fatalf("ExpiresAt = %s, want tighter per-axis expiry %s", evidence.ExpiresAt, base.Add(2*time.Hour))
 	}
 }

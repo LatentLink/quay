@@ -583,9 +583,6 @@ func (s *streamCore) finish(outcome measure.Outcome, err error, terminal bool, s
 		close(s.done)
 	}
 	s.mu.Unlock()
-	if !terminal {
-		_ = s.closeInner()
-	}
 	code := ""
 	if err != nil {
 		code = errorCode(err)
@@ -643,6 +640,9 @@ func (s *streamCore) finish(outcome measure.Outcome, err error, terminal bool, s
 		EventType: eventType, Severity: severity, Visibility: TelemetryVisibilityAgent,
 		RequestID: s.requestID, TurnID: s.turnID, Payload: payload,
 	})
+	if !terminal {
+		_ = s.closeInner()
+	}
 }
 
 func (s *streamCore) Next() (engine.StreamFrame, error) {
@@ -699,10 +699,13 @@ func (s *measuredStream) Next() (engine.StreamFrame, error) { return s.core.Next
 func (s *measuredStream) Close() error { return s.core.Close() }
 
 func finalizeAbandonedStream(core *streamCore) {
-	if core == nil || core.session == nil {
+	if core == nil {
 		return
 	}
-	core.finish(measure.OutcomeCanceled, context.Canceled, false, nil)
+	if core.session != nil {
+		core.finish(measure.OutcomeCanceled, context.Canceled, false, nil)
+	}
+	_ = core.closeInner()
 }
 
 func (h *Host) applyPromptCacheMode(request engine.GenerateRequest) engine.GenerateRequest {

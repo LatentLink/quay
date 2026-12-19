@@ -365,15 +365,16 @@ func (s *Store) Quarantine(sessionID engine.SessionID) error {
 		checkpoints[i] = cloneCheckpoint(s.checkpoints[sessionID][i])
 	}
 	s.mu.Unlock()
+	var errs []error
 	if err := s.writeQuarantineMarkerLocked(sessionID); err != nil {
-		return err
+		errs = append(errs, err)
 	}
 	for _, checkpoint := range checkpoints {
 		if err := s.writeFile(sessionID, checkpoint); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (s *Store) writeQuarantineMarkerLocked(sessionID engine.SessionID) error {

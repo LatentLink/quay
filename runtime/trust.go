@@ -151,6 +151,7 @@ func (h *Host) TrustEvidenceForScope(scope string) (TrustEvidence, bool) {
 	if !scopedApplied {
 		return hostEvidence, hostApplied
 	}
+	scopedEvidence = h.applyTrustExpiry(scopedEvidence, scopedApplied)
 	merged := hostEvidence
 	if scopedEvidence.EvidenceID != "" {
 		merged.EvidenceID = scopedEvidence.EvidenceID
